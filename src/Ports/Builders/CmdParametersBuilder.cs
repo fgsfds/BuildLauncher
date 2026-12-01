@@ -87,7 +87,7 @@ public class CmdParametersBuilder
                 }
                 else if (option.Value is OptionalParameterTypeEnum.INI && Game is BloodGame)
                 {
-                    _ = Append($@" -ini ""{option.Key}""");
+                    AppendBloodIniOption(option.Key);
                 }
                 else
                 {
@@ -98,6 +98,12 @@ public class CmdParametersBuilder
 
         return this;
     }
+
+    /// <summary>
+    ///     Appends the INI selected through a Blood campaign option.
+    /// </summary>
+    /// <param name="ini">The selected INI resource name.</param>
+    protected virtual void AppendBloodIniOption(string ini) => _ = Append($@" -ini ""{ini}""");
 
     /// <summary>
     ///     Appends startup arguments for loose maps.
@@ -283,7 +289,8 @@ public class CmdParametersBuilder
                 throw new InvalidOperationException("Folder mods are not supported in autoload");
             }
 
-            _ = Append($@" {Port.CmdArguments.AddFile}""{aModFileInfo.FileName}""");
+            var path = Port is Raze ? Path.GetFullPath(aModFileInfo.PathToFile) : aModFileInfo.FileName;
+            _ = Append($@" {Port.CmdArguments.AddFile}""{path}""");
 
             if (aMod.AdditionalDefs is not null)
             {
@@ -431,7 +438,9 @@ public class CmdParametersBuilder
 
         if (addon.AddonId.Id.Equals(nameof(WW2GIAddonEnum.Platoon), StringComparison.OrdinalIgnoreCase))
         {
-            _ = Append($" {Port.CmdArguments.AddGrp}PLATOONL.DAT {Port.CmdArguments.MainCon}PLATOONL.DEF");
+            const string PlatoonArchive = "PLATOONL.DAT";
+            var grp = Port is Raze ? $@"""{Path.GetFullPath(Path.Combine(game.GameInstallFolder!, PlatoonArchive))}""" : PlatoonArchive;
+            _ = Append($" {Port.CmdArguments.AddGrp}{grp} {Port.CmdArguments.MainCon}PLATOONL.DEF");
         }
         else if (addon.MainCon is null)
         {
@@ -507,12 +516,14 @@ public class CmdParametersBuilder
 
         if (addon.RFF is not null)
         {
-            _ = Append($@" {Port.CmdArguments.AddRff}""{addon.RFF}""");
+            var path = Port is Raze ? Path.GetFullPath(addon.RFF, Path.GetFullPath(bCampFileInfo.PathToFolder)) : addon.RFF;
+            _ = Append($@" {Port.CmdArguments.AddRff}""{path}""");
         }
 
         if (addon.SND is not null)
         {
-            _ = Append($@" {Port.CmdArguments.AddSnd}""{addon.SND}""");
+            var path = Port is Raze ? Path.GetFullPath(addon.SND, Path.GetFullPath(bCampFileInfo.PathToFolder)) : addon.SND;
+            _ = Append($@" {Port.CmdArguments.AddSnd}""{path}""");
         }
 
         return this;

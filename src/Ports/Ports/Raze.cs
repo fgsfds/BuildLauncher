@@ -60,7 +60,7 @@ public sealed class Raze : BasePort
     public override PortCmdArguments CmdArguments => new()
     {
         AddDirectory = "-file ",
-        MainGrp = "-file ",
+        MainGrp = "-gamegrp ",
         AddGrp = "-file ",
         AddFile = "-file ",
         AddDef = "-adddef ",

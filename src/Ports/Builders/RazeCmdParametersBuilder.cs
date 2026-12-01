@@ -29,6 +29,9 @@ public sealed class RazeCmdParametersBuilder : CmdParametersBuilder
     }
 
     /// <inheritdoc />
+    protected override void AppendBloodIniOption(string ini) => _ = AppendStart($@" -ini ""{ini}""");
+
+    /// <inheritdoc />
     public override void AppendTcOrMapArgs(BaseAddon addon)
     {
         if (addon.Type is AddonTypeEnum.TC)
@@ -47,8 +50,7 @@ public sealed class RazeCmdParametersBuilder : CmdParametersBuilder
             }
             else
             {
-                //Raze locates the addon folder via its config file, so only the file name goes on the command line.
-                _ = Append($@" {Port.CmdArguments.AddFile}""{addon.FileInfo.Value.FileName}""");
+                _ = Append($@" {Port.CmdArguments.AddFile}""{Path.GetFullPath(addon.FileInfo.Value.PathToFile)}""");
             }
         }
         else if (addon.Type is AddonTypeEnum.Map)
@@ -137,12 +139,12 @@ public sealed class RazeCmdParametersBuilder : CmdParametersBuilder
         if (wCamp.DependentAddons is not null &&
             wCamp.DependentAddons.ContainsKey(nameof(WangAddonEnum.Wanton)))
         {
-            _ = Append($" {Port.CmdArguments.AddFile}WT.GRP");
+            AppendWangExpansion(game, WangAddonEnum.Wanton, "WT.GRP");
         }
         else if (wCamp.DependentAddons is not null &&
                  wCamp.DependentAddons.ContainsKey(nameof(WangAddonEnum.TwinDragon)))
         {
-            _ = Append($" {Port.CmdArguments.AddFile}TD.GRP");
+            AppendWangExpansion(game, WangAddonEnum.TwinDragon, "TD.GRP");
         }
 
         if (wCamp.FileInfo is null)
@@ -156,11 +158,22 @@ public sealed class RazeCmdParametersBuilder : CmdParametersBuilder
         }
         else
         {
-            //Raze locates the addon folder via its config file, so only the file name goes on the command line.
-            _ = Append($@" {Port.CmdArguments.AddFile}""{wCamp.FileInfo.Value.FileName}""");
+            _ = Append($@" {Port.CmdArguments.AddFile}""{Path.GetFullPath(wCamp.FileInfo.Value.PathToFile)}""");
         }
 
         return this;
+    }
+
+    /// <summary>
+    ///     Mounts the installed Shadow Warrior expansion by path.
+    /// </summary>
+    /// <param name="game">The Shadow Warrior installation.</param>
+    /// <param name="expansion">The required expansion.</param>
+    /// <param name="fileName">The expansion archive name.</param>
+    private void AppendWangExpansion(WangGame game, WangAddonEnum expansion, string fileName)
+    {
+        var folder = game.AddonsFolders.GetValueOrDefault(expansion) ?? game.GameInstallFolder!;
+        _ = Append($@" {Port.CmdArguments.AddFile}""{Path.GetFullPath(Path.Combine(folder, fileName))}""");
     }
 
     /// <inheritdoc />
@@ -177,15 +190,20 @@ public sealed class RazeCmdParametersBuilder : CmdParametersBuilder
             throw new ArgumentException($"Expected {nameof(DukeCampaign)} but received {addon.GetType().Name}.", nameof(addon));
         }
 
-        if (rCamp.DependentAddons is not null &&
-            rCamp.DependentAddons.ContainsKey(nameof(RedneckAddonEnum.Route66)))
+        if (rCamp.AddonId.Id.Equals(nameof(RedneckAddonEnum.Route66), StringComparison.OrdinalIgnoreCase) ||
+            rCamp.DependentAddons?.ContainsKey(nameof(RedneckAddonEnum.Route66)) is true)
         {
-            _ = Append(" -route66");
-
-            return this;
+            if (rCamp.MainCon is null)
+            {
+                _ = Append(" -route66");
+            }
+            else
+            {
+                // Raze assigns GAME66.CON before reading -con when -route66 is used.
+                _ = Append(" -gamegrp REDNECK.GRP -art TILESA66.ART TILESB66.ART");
+            }
         }
-
-        if (rCamp.SupportedGame.GameEnum is GameEnum.RidesAgain)
+        else if (rCamp.SupportedGame.GameEnum is GameEnum.RidesAgain)
         {
             ArgumentNullException.ThrowIfNull(game.AgainInstallPath);
             Raze.AddGamePathsToConfig(game, addon, game.AgainInstallPath, Port.PortConfigFilePath);
