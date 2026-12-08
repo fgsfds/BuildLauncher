@@ -1,3 +1,4 @@
+using System.Text;
 ﻿using Core.All.Enums;
 using Ports.Releases;
 
@@ -34,6 +35,29 @@ public sealed class PortsRepositoriesProviderTests
         Assert.Null(repo.WindowsReleasePredicate);
         Assert.Null(repo.LinuxReleasePredicate);
         Assert.NotNull(repo.CustomReleaseParser);
+    }
+
+    /// <summary>
+    ///     Verifies that the EDuke32 release parser selects a Windows x64 asset and extracts its version.
+    /// </summary>
+    [Fact]
+    public void ParseEDuke32Release_SelectsWindowsX64Asset()
+    {
+        var parser = _provider.GetRepo(PortEnum.EDuke32).CustomReleaseParser;
+        Assert.NotNull(parser);
+        const string asset = "https://dukeworld.com/eduke32/synthesis/eduke32_win64_20261208-12345-abcdef.zip";
+        var html = $"""
+            <a href="https://dukeworld.com/eduke32/synthesis/eduke32_win32_20261208-12345-abcdef.zip">Windows x86</a>
+            <a href="{asset}">Windows x64</a>
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(html));
+
+        var release = parser(stream);
+
+        Assert.NotNull(release);
+        Assert.Equal(OSEnum.Windows, release.SupportedOS);
+        Assert.Equal("r12345", release.Version);
+        Assert.Equal(new Uri(asset), release.DownloadUrl);
     }
 
     [Fact]

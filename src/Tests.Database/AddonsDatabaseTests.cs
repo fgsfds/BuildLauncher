@@ -1,14 +1,12 @@
-﻿using System.Security.Cryptography;
+﻿using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Core.All.Serializable;
 using Core.All.Serializable.Addon;
 using Core.All.Serializable.Downloadable;
-using Core.Client.Api;
 using Core.Client.Helpers;
 using Core.Client.Interfaces;
 using Microsoft.Extensions.Logging.Abstractions;
-using Minio;
-using Minio.DataModel.Args;
 using Moq;
 using S3;
 
@@ -32,13 +30,13 @@ public sealed class AddonsDatabaseTests
     /// </summary>
     public AddonsDatabaseTests()
     {
-        _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "UnitTest");
+        _ = _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "UnitTest");
     }
 
     /// <summary>
     ///     Reads and deserializes the local data.json configuration.
     /// </summary>
-    private static Dictionary<string, string> GetDataJson()
+    internal static Dictionary<string, string> GetDataJson()
     {
         var jsonString = File.ReadAllText(ClientProperties.PathToLocalDataJson!);
 
@@ -50,7 +48,9 @@ public sealed class AddonsDatabaseTests
     /// </summary>
     public static IEnumerable<TheoryDataRow<Uri, long, string>> GetAddonTestData()
     {
-        var jsonString = File.ReadAllText(ClientProperties.PathToLocalAddonsJson);
+        var path = ClientProperties.PathToLocalAddonsJson;
+        Assert.NotNull(path);
+        var jsonString = File.ReadAllText(path);
         var addonsJson = JsonSerializer.Deserialize(jsonString, DownloadableAddonJsonModelDictionaryContext.Default.DictionaryGameEnumListDownloadableAddonJsonModel!);
 
         Assert.NotNull(addonsJson);
@@ -74,31 +74,24 @@ public sealed class AddonsDatabaseTests
         Assert.False(string.IsNullOrWhiteSpace(hash), $"File {url} doesn't have hash in the database.");
         Assert.True(size > 1, $"File {url} doesn't have size in the database.");
 
-        using var header = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
-        Assert.True(header.IsSuccessStatusCode, $"File {url} doesn't exist.");
-        Assert.True(header.Content.Headers.ContentLength > 1, $"File {url} doesn't have size in the header.");
-        Assert.Equal(size, header.Content.Headers.ContentLength);
+        Assert.True(response.IsSuccessStatusCode, $"File {url} returned HTTP {(int)response.StatusCode}.");
+        Assert.Equal(size, response.Content.Headers.ContentLength);
 
-        if (url.ToString().StartsWith(GetDataJson()[DataJson.S3Endpoint], StringComparison.OrdinalIgnoreCase))
+        var endpoint = new Uri(GetDataJson()[DataJson.S3Endpoint]);
+
+        if (endpoint.IsBaseOf(url)
+            && response.Headers.TryGetValues("x-amz-meta-checksum-sha256", out var checksums))
         {
-            var actualHashStr = header.Headers
-                                      .FirstOrDefault(x => x.Key.Equals("x-amz-meta-checksum-sha256")).Value
-                                     ?.FirstOrDefault();
-
-            Assert.NotNull(actualHashStr);
-            Assert.Equal(hash, actualHashStr, true);
+            Assert.Equal(hash, Assert.Single(checksums), ignoreCase: true);
+            return;
         }
-        else
-        {
-            await using var stream = await _httpClient.GetStreamAsync(url);
 
-            var actualHash = await SHA256.HashDataAsync(stream);
-            var actualHashStr = Convert.ToHexString(actualHash);
-
-            Assert.NotNull(actualHashStr);
-            Assert.Equal(hash, actualHashStr, true);
-        }
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        var actualHash = await SHA256.HashDataAsync(stream, cancellationToken);
+        Assert.Equal(hash, Convert.ToHexString(actualHash), ignoreCase: true);
     }
 
     /// <summary>
@@ -107,68 +100,85 @@ public sealed class AddonsDatabaseTests
     [Fact]
     public async Task LooseFilesTest()
     {
-        var addonsJsonString = File.ReadAllText(ClientProperties.PathToLocalAddonsJson);
-        var addonsJson = JsonSerializer.Deserialize(addonsJsonString, DownloadableAddonJsonModelDictionaryContext.Default.DictionaryGameEnumListDownloadableAddonJsonModel!);
-
-        Assert.NotNull(addonsJson);
-
-        var addonsUrls = new List<string>();
-
-        foreach (var a in addonsJson.Values)
-        {
-            foreach (var b in a)
-            {
-                addonsUrls.Add(b.DownloadUrl.ToString());
-            }
-        }
-
-        var access = Environment.GetEnvironmentVariable("MINIO_ACCESS_KEY");
-        var secret = Environment.GetEnvironmentVariable("MINIO_SECRET_KEY");
-
-        Assert.NotNull(access);
-        Assert.NotNull(secret);
-
-        using var minioClient = new MinioClient();
-
         var data = GetDataJson();
-        var endpoint = data[DataJson.S3Endpoint];
-        var bucket = data[DataJson.S3Bucket];
-        var subFolder = data[DataJson.S3SubFolder];
+        var endpoint = new Uri(data[DataJson.S3Endpoint].TrimEnd('/') + '/');
+        var prefix = data[DataJson.S3SubFolder].Trim('/') + '/';
+        var catalogKeys = GetAddonTestData()
+                         .Select(row => row.Data.Item1)
+                         .Where(endpoint.IsBaseOf)
+                         .Select(url => Uri.UnescapeDataString(endpoint.MakeRelativeUri(url).ToString()))
+                         .ToHashSet(StringComparer.Ordinal);
+        var looseFiles = await FindLooseFilesAsync(_httpClient, endpoint, prefix, catalogKeys, TestContext.Current.CancellationToken);
 
-        using var iMinioClient = minioClient
-                                .WithEndpoint(endpoint.Split("//").Last())!
-                                .WithCredentials(access, secret)!
-                                .WithSSL(false)!
-                                .Build()!;
+        Assert.True(looseFiles.Count == 0, $"Loose files: {Environment.NewLine}{string.Join(Environment.NewLine, looseFiles)}");
+    }
 
-        var args = new ListObjectsArgs()
-                  .WithBucket(bucket)
-                  .WithPrefix(subFolder + '/')
-                  .WithRecursive(true)!;
+    /// <summary>
+    ///     Verifies that the loose-file check finds an unexpected object on a later page.
+    /// </summary>
+    [Fact]
+    public async Task LooseFilesChecksLaterPagesTest()
+    {
+        var endpoint = new Uri("https://storage.example/");
+        const string prefix = "buildlauncher/";
+        const string expectedKey = "buildlauncher/release.zip";
+        const string unexpectedKey = "buildlauncher/loose.zip";
+        using var handler = new ListingPagesHandler();
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var catalogKeys = new HashSet<string>(StringComparer.Ordinal) { expectedKey };
 
-        var filesInBucket = new List<string>();
+        var looseFiles = await FindLooseFilesAsync(client, endpoint, prefix, catalogKeys, TestContext.Current.CancellationToken);
 
-        await foreach (var item in iMinioClient.ListObjectsEnumAsync(args))
+        Assert.Equal(unexpectedKey, Assert.Single(looseFiles));
+    }
+
+    /// <summary>
+    ///     Checks each Worker listing page for objects missing from the catalog.
+    /// </summary>
+    /// <param name="client">The client used to read the listing.</param>
+    /// <param name="endpoint">The Worker base URL.</param>
+    /// <param name="prefix">The catalog object prefix.</param>
+    /// <param name="catalogKeys">The expected object keys.</param>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    /// <returns>The keys that were not found in the catalog.</returns>
+    private static async Task<IReadOnlyList<string>> FindLooseFilesAsync(
+        HttpClient client,
+        Uri endpoint,
+        string prefix,
+        IReadOnlySet<string> catalogKeys,
+        CancellationToken cancellationToken)
+    {
+        var query = $"?prefix={Uri.EscapeDataString(prefix)}";
+        var fixturesPrefix = $"{prefix}{StoragePermissionsTests.FixtureFolder}/";
+        var syncMetadata = prefix + "s3browser-sync-metadata";
+        var looseFiles = new List<string>();
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        var listingUrl = new Uri(endpoint, query);
+
+        while (true)
         {
-            if (item.Key.EndsWith('/'))
+            using var response = await client.GetAsync(listingUrl, cancellationToken);
+            Assert.True(response.IsSuccessStatusCode, $"Worker listing returned HTTP {(int)response.StatusCode}.");
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var listing = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var page = listing.RootElement;
+            using var objects = page.GetProperty("objects").EnumerateArray();
+            looseFiles.AddRange(objects.Select(item => item.GetProperty("key").GetString()!)
+                                       .Where(key => !key.EndsWith('/') && key != syncMetadata)
+                                       .Where(key => !key.StartsWith(fixturesPrefix, StringComparison.Ordinal) && !catalogKeys.Contains(key)));
+
+            if (!page.GetProperty("truncated").GetBoolean())
             {
-                continue;
+                return looseFiles;
             }
 
-            if (item.Key.Contains("metadata", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            filesInBucket.Add($"{endpoint}/{bucket}/{item.Key}");
+            Assert.True(page.TryGetProperty("cursor", out var nextCursor), "The truncated listing has no continuation cursor.");
+            var cursor = nextCursor.GetString();
+            Assert.False(string.IsNullOrWhiteSpace(cursor), "The continuation cursor is empty.");
+            Assert.True(seenCursors.Add(cursor), "The Worker repeated a continuation cursor.");
+            listingUrl = new Uri(endpoint, $"{query}&cursor={Uri.EscapeDataString(cursor)}");
         }
-
-        var looseFiles = filesInBucket.Except(addonsUrls).ToList();
-
-        Assert.False(
-            looseFiles.Count != 0,
-            $"Loose files: {Environment.NewLine}{string.Join(Environment.NewLine, looseFiles)}"
-            );
     }
 
 
@@ -178,19 +188,34 @@ public sealed class AddonsDatabaseTests
     [Fact]
     public async Task UploadAddonTest()
     {
-        Mock<IConfigProvider> config = new();
-        OfflineApiInterface api = new(NullLogger<OfflineApiInterface>.Instance);
-        S3UtilitiesFactory s3factory = new(config.Object, api);
-        S3FilesUploader filesUploader = new(s3factory, NullLogger<S3FilesUploader>.Instance);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var endpoint = new Uri(GetDataJson()[DataJson.S3Endpoint].TrimEnd('/') + '/');
+        var uploadFolder = new Uri(endpoint, StoragePermissionsTests.PublicTestFolder + '/');
+        var api = new Mock<IApiInterface>();
+        _ = api.Setup(item => item.GetUploadFolderAsync(cancellationToken)).ReturnsAsync(uploadFolder.AbsoluteUri);
+        var factory = new S3UtilitiesFactory(Mock.Of<IConfigProvider>(), api.Object);
+        var filesUploader = new S3FilesUploader(factory, NullLogger<S3FilesUploader>.Instance);
 
-        var uploadResult = await filesUploader.UploadFileToPublicAsync(Path.Combine("Files", "TEST.MAP"), "test/TEST.MAP", new(), CancellationToken.None);
+        var localFile = Path.Combine(AppContext.BaseDirectory, "Files", "TEST.MAP");
+        var remoteFile = $"{Guid.NewGuid():N}/TEST.MAP";
+        var uploadStarted = DateTimeOffset.UtcNow;
+        var uploadResult = await filesUploader.UploadFileToPublicAsync(localFile, remoteFile, new(), cancellationToken);
 
-        Assert.True(uploadResult.IsSuccess);
+        Assert.True(uploadResult.IsSuccess, uploadResult.Message);
+        Assert.NotNull(uploadResult.ResultObject);
 
-        var timespan = DateTime.UtcNow - uploadResult.ResultObject.Value.LastModified;
-        Assert.True(timespan < TimeSpan.FromSeconds(5));
-        Assert.Equal(213378, uploadResult.ResultObject.Value.Size);
-        Assert.Equal("https://s3-nl.hostkey.com/b8743306-fgsfds/uploads/buildlauncher/test/TEST.MAP", uploadResult.ResultObject.Value.Url.ToString());
+        var metadata = uploadResult.ResultObject.Value;
+        Assert.Equal(213378, metadata.Size);
+        Assert.NotNull(metadata.LastModified);
+        Assert.True(metadata.LastModified.Value.ToUniversalTime() >= uploadStarted.AddSeconds(-2).UtcDateTime);
+
+        Assert.Equal(new Uri(uploadFolder, remoteFile), metadata.Url);
+
+        await using var remoteStream = await _httpClient.GetStreamAsync(metadata.Url, cancellationToken);
+        var remoteHash = await SHA256.HashDataAsync(remoteStream, cancellationToken);
+        await using var localStream = File.OpenRead(localFile);
+        var localHash = await SHA256.HashDataAsync(localStream, cancellationToken);
+        Assert.Equal(localHash, remoteHash);
     }
 
     /// <summary>
@@ -199,9 +224,32 @@ public sealed class AddonsDatabaseTests
     [Fact]
     public async Task ManifestsJsonTest()
     {
-        var manifestsJsonString = await File.ReadAllTextAsync(ClientProperties.PathToLocalManifestsJson);
+        var path = ClientProperties.PathToLocalManifestsJson;
+        Assert.NotNull(path);
+        var manifestsJsonString = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
         var manifests = JsonSerializer.Deserialize(manifestsJsonString, AddonManifestJsonContext.Default.ListAddonManifestJsonModel!);
 
         Assert.NotNull(manifests);
+    }
+
+    /// <summary>
+    ///     Serves two Worker listing pages for the pagination regression test.
+    /// </summary>
+    private sealed class ListingPagesHandler : HttpMessageHandler
+    {
+        /// <inheritdoc />
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var query = request.RequestUri!.Query;
+            var json = query switch
+            {
+                "?prefix=buildlauncher%2F" => """{"objects":[{"key":"buildlauncher/release.zip"}],"truncated":true,"cursor":"next+/="}""",
+                "?prefix=buildlauncher%2F&cursor=next%2B%2F%3D" => """{"objects":[{"key":"buildlauncher/loose.zip"}],"truncated":false}""",
+                _ => throw new InvalidOperationException($"Unexpected listing query: {query}")
+            };
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        }
     }
 }

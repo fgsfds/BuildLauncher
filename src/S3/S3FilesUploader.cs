@@ -1,6 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
-using Amazon.S3;
 using Core.All;
 using Core.Client.Helpers;
 using Core.Client.Interfaces;
@@ -13,6 +12,21 @@ namespace S3;
 /// </summary>
 public sealed class S3FilesUploader : IFilesUploader
 {
+    /// <summary>
+    ///     Prevents upload credentials from being forwarded to a redirect target.
+    /// </summary>
+    private static readonly HttpClientHandler _handler = new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        CheckCertificateRevocationList = true
+    };
+
+    /// <summary>
+    ///     Shared HTTP client for uploads through the Worker.
+    /// </summary>
+    private static readonly HttpClient _client = new(_handler);
+
     private readonly ILogger<S3FilesUploader> _logger;
     private readonly S3UtilitiesFactory _s3Factory;
 
@@ -33,7 +47,7 @@ public sealed class S3FilesUploader : IFilesUploader
         CancellationToken cancellationToken
         )
     {
-        return InternalUploadAsync(pathToLocalFile, relativePathToRemoteFile, string.Empty, progress, cancellationToken);
+        return InternalUploadAsync(pathToLocalFile, relativePathToRemoteFile, publicUpload: false, progress, cancellationToken);
     }
 
     /// <summary>
@@ -60,7 +74,7 @@ public sealed class S3FilesUploader : IFilesUploader
         StrongBox<int> progress,
         CancellationToken cancellationToken)
     {
-        return InternalUploadAsync(pathToLocalFile, relativePathToRemoteFile, "uploads/", progress, cancellationToken);
+        return InternalUploadAsync(pathToLocalFile, relativePathToRemoteFile, publicUpload: true, progress, cancellationToken);
     }
 
     /// <summary>
@@ -72,8 +86,8 @@ public sealed class S3FilesUploader : IFilesUploader
     /// <param name="relativePathToRemoteFile">
     ///     Relative path in the remote storage.
     /// </param>
-    /// <param name="keyPrefix">
-    ///     Prefix prepended to the S3 object key.
+    /// <param name="publicUpload">
+    ///     Whether to upload to the public folder through the Worker.
     /// </param>
     /// <param name="progress">
     ///     Progress indicator.
@@ -87,7 +101,7 @@ public sealed class S3FilesUploader : IFilesUploader
     private async Task<Result<RemoteFileMetadata?>> InternalUploadAsync(
         string pathToLocalFile,
         string relativePathToRemoteFile,
-        string keyPrefix,
+        bool publicUpload,
         StrongBox<int> progress,
         CancellationToken cancellationToken
         )
@@ -96,26 +110,31 @@ public sealed class S3FilesUploader : IFilesUploader
 
         try
         {
-            var subFolder = await _s3Factory.GetSubFolderAsync(cancellationToken).ConfigureAwait(false);
-            var fileKey = keyPrefix + subFolder + "/" + relativePathToRemoteFile;
-
-            using CancellationTokenSource cts = new();
-
             var fileStream = File.OpenRead(pathToLocalFile);
             await using var fileStreamScope = fileStream.ConfigureAwait(false);
-            _ = Task.Run(() => TrackProgress(fileStream, progress, cts.Token), cancellationToken);
-
             var sha = await SHA256.HashDataAsync(fileStream, cancellationToken).ConfigureAwait(false);
             var shaStr = Convert.ToHexString(sha);
             fileStream.Position = 0;
 
-            using var transferUtility = await _s3Factory.CreateTransferUtilityAsync(cancellationToken).ConfigureAwait(false);
-            _ = await transferUtility.UploadAsync(fileStream, fileKey, shaStr, cancellationToken).ConfigureAwait(false);
+            using var progressCancellation = new CancellationTokenSource();
+            var progressToken = progressCancellation.Token;
+            var progressTask = Task.Run(() => TrackProgress(fileStream, progress, progressToken), CancellationToken.None);
 
-            await cts.CancelAsync().ConfigureAwait(false);
+            RemoteFileMetadata fileMetadata;
+            try
+            {
+                var (folder, referer) = publicUpload
+                    ? (await _s3Factory.GetPublicUploadFolderAsync(cancellationToken).ConfigureAwait(false), null)
+                    : await _s3Factory.GetProtectedUploadSettingsAsync(cancellationToken).ConfigureAwait(false);
 
-            var metadataProvider = await _s3Factory.CreateMetadataProviderAsync(cancellationToken).ConfigureAwait(false);
-            var fileMetadata = await metadataProvider.GetMetadata(fileKey).ConfigureAwait(false);
+                fileMetadata = await UploadToWorkerAsync(fileStream, folder, relativePathToRemoteFile, shaStr, referer, cancellationToken)
+                   .ConfigureAwait(false);
+            }
+            finally
+            {
+                await progressCancellation.CancelAsync().ConfigureAwait(false);
+                await progressTask.ConfigureAwait(false);
+            }
 
             if (fileMetadata.Size < 1)
             {
@@ -130,18 +149,61 @@ public sealed class S3FilesUploader : IFilesUploader
 
             return new(ResultEnum.Error, null, "Uploading cancelled.");
         }
-        catch (AmazonS3Exception ex)
-        {
-            _logger.LogError(ex, "S3 access error while uploading file.");
-
-            return new(ResultEnum.Error, null, "Wrong secret key.");
-        }
         catch (Exception ex)
         {
             _logger.LogCritical(ex, "Error while uploading file.");
 
             return new(ResultEnum.Error, null, ex.Message);
         }
+    }
+
+    /// <summary>
+    ///     Uploads a file to the Worker and reads the stored object's metadata.
+    /// </summary>
+    /// <param name="stream">The file stream.</param>
+    /// <param name="folder">The upload folder.</param>
+    /// <param name="relativePath">The path relative to the upload folder.</param>
+    /// <param name="sha256">The file's SHA-256 checksum.</param>
+    /// <param name="referer">The credential for protected uploads.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The stored object's metadata.</returns>
+    private static async Task<RemoteFileMetadata> UploadToWorkerAsync(
+        FileStream stream,
+        Uri folder,
+        string relativePath,
+        string sha256,
+        string? referer,
+        CancellationToken cancellationToken)
+    {
+        var segments = relativePath.Split('/');
+        if (segments.Any(segment => segment is "" or "." or ".."))
+        {
+            throw new ArgumentException("Specify a file path relative to the upload folder.", nameof(relativePath));
+        }
+
+        var url = new Uri(folder, string.Join('/', segments.Select(Uri.EscapeDataString)));
+        using var upload = new HttpRequestMessage(HttpMethod.Put, url);
+        upload.Content = new StreamContent(stream);
+        upload.Content.Headers.ContentType = new("application/octet-stream");
+        upload.Headers.Add("x-amz-meta-checksum-sha256", sha256);
+        if (referer is not null && !upload.Headers.TryAddWithoutValidation("Referer", referer))
+        {
+            throw new InvalidOperationException("Could not set the protected upload credential.");
+        }
+
+        using var uploadResponse = await _client.SendAsync(upload, cancellationToken).ConfigureAwait(false);
+        _ = uploadResponse.EnsureSuccessStatusCode();
+
+        using var request = new HttpRequestMessage(HttpMethod.Head, url);
+        using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+
+        return new()
+        {
+            Size = response.Content.Headers.ContentLength ?? 0,
+            LastModified = response.Content.Headers.LastModified?.UtcDateTime,
+            Url = url
+        };
     }
 
     /// <summary>

@@ -82,13 +82,13 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_bloodGame, _bloodCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentMod)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
                        " -ini \"BLOOD.INI\"" +
                        " -quick" +
                        " -nosetup" +
@@ -115,13 +115,13 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_bloodGame, _bloodCpCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModRequiresAddon)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentMod)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModRequiresAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
                        " -ini \"CRYPTIC.INI\"" +
                        " -quick" +
                        " -nosetup" +
@@ -148,9 +148,9 @@ public sealed class RazeCmdArgumentsTests
 
         var expected = $"" +
                        " -ini \"TC.INI\"" +
-                       $" -file \"{Path.Combine("D:", "Games", "Blood", "blood_tc.zip")}\"" +
-                       $" -file \"{Path.Combine(razeResourceFolder, "TC.RFF")}\"" +
-                       $" -file \"{Path.Combine(razeResourceFolder, "TC.SND")}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine("D:", "Games", "Blood", "blood_tc.zip"))}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine(razeResourceFolder, "TC.RFF"))}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine(razeResourceFolder, "TC.SND"))}\"" +
                        " -quick" +
                        " -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\Blood\\blood-tc\"" +
@@ -177,8 +177,8 @@ public sealed class RazeCmdArgumentsTests
         var expected = $"" +
                        " -ini \"TC.INI\"" +
                        " -file \"D:\\Games\\Blood\\blood_tc_folder\"" +
-                       $" -file \"{Path.Combine(razeResourceFolder, "TC.RFF")}\"" +
-                       $" -file \"{Path.Combine(razeResourceFolder, "TC.SND")}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine(razeResourceFolder, "TC.RFF"))}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine(razeResourceFolder, "TC.SND"))}\"" +
                        " -quick" +
                        " -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\Blood\\blood-tc-folder\"" +
@@ -204,8 +204,8 @@ public sealed class RazeCmdArgumentsTests
 
         var expected = $"" +
                        " -ini \"TC.INI\"" +
-                       $" -file \"{Path.Combine(razeResourceFolder, "TC.RFF")}\"" +
-                       $" -file \"{Path.Combine(razeResourceFolder, "TC.SND")}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine(razeResourceFolder, "TC.RFF"))}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine(razeResourceFolder, "TC.SND"))}\"" +
                        " -quick" +
                        " -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\Blood\\blood-tc-exe-override\"" +
@@ -231,13 +231,13 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_bloodGame, _bloodLooseMap, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentMod)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
                        " -ini \"BLOOD.INI\"" +
                        $" -file \"{Directory.GetCurrentDirectory()}\\Data\\Addons\\Blood\\Maps\"" +
                        $" -map \"{CmdArgsTestData.LooseMap}\"" +
@@ -266,15 +266,15 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_dukeGame, _dukeCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        $" -addcon \"{CmdArgsTestData.EnabledCon1}\"" +
                        $" -addcon \"{CmdArgsTestData.EnabledCon2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentMod)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
                        $" -addon 0" +
                        $" -quick" +
                        $" -nosetup" +
@@ -325,12 +325,12 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_dukeGame, _dukeVaca, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        $" -addcon \"{CmdArgsTestData.EnabledCon1}\"" +
                        $" -addcon \"{CmdArgsTestData.EnabledCon2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModRequiresAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModRequiresAddon)}\"" +
                        $" -addon 3" +
                        $" -quick" +
                        $" -nosetup" +
@@ -481,15 +481,15 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(dukeGame, _dukeLooseMap, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        $" -addcon \"{CmdArgsTestData.EnabledCon1}\"" +
                        $" -addcon \"{CmdArgsTestData.EnabledCon2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentMod)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
                        $" -file \"{Directory.GetCurrentDirectory()}\\Data\\Addons\\Duke3D\\Maps\"" +
                        $" -map \"{CmdArgsTestData.LooseMap}\"" +
                        $" -quick" +
@@ -517,7 +517,7 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_namGame, _namCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        $" -nam" +
@@ -562,7 +562,7 @@ public sealed class RazeCmdArgumentsTests
                        $" -con \"{CmdArgsTestData.TcCon}\"" +
                        $" -addcon \"{CmdArgsTestData.TcCon1}\"" +
                        $" -addcon \"{CmdArgsTestData.TcCon2}\"" +
-                       $" -file \"{zipFilePath}\"" +
+                       $" -file \"{Path.GetFullPath(zipFilePath)}\"" +
                        $" -quick" +
                        $" -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\NAM\\nam-tc\"" +
@@ -590,7 +590,7 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_redneckGame, _redneckCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        $" -quick" +
@@ -618,7 +618,7 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_redneckGame, _redneckAgainCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        $" -quick" +
@@ -658,7 +658,7 @@ public sealed class RazeCmdArgumentsTests
                        $" -con \"{CmdArgsTestData.TcCon}\"" +
                        $" -addcon \"{CmdArgsTestData.TcCon1}\"" +
                        $" -addcon \"{CmdArgsTestData.TcCon2}\"" +
-                       $" -file \"{zipFilePath}\"" +
+                       $" -file \"{Path.GetFullPath(zipFilePath)}\"" +
                        $" -quick" +
                        $" -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\Redneck\\redneck-tc\"" +
@@ -704,7 +704,7 @@ public sealed class RazeCmdArgumentsTests
 
         var args = raze.GetStartGameArgs(_redneckGame, campaign, _redneckMods.MinimalMods, [], false, true);
 
-        Assert.Contains($@" -file ""{Path.GetFullPath(Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod))}""", args, StringComparison.Ordinal);
+        Assert.Contains($@" -file ""{GetModPath(CmdArgsTestData.EnabledMod)}""", args, StringComparison.Ordinal);
         Assert.Contains($@" -file ""{Path.GetFullPath(archive)}""", args, StringComparison.Ordinal);
         Assert.Contains(" -addcon \"EXTRA.CON\"", args, StringComparison.Ordinal);
         if (mainCon is null)
@@ -770,7 +770,7 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_slaveGame, _slaveCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        $" -quick" +
@@ -834,7 +834,7 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_slaveGame, slaveTc, [], [], true, true);
 
         var expected = $"" +
-                       $" -file \"{zipFilePath}\"" +
+                       $" -file \"{Path.GetFullPath(zipFilePath)}\"" +
                        $" -quick" +
                        $" -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\Slave\\slave-tc\"" +
@@ -860,14 +860,14 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_wangGame, _wangCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentMod)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.FeatureMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.FeatureMod)}\"" +
                        " -quick" +
                        " -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\Wang\\wang\"" +
@@ -893,11 +893,11 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_wangGame, _wangTdCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModRequiresAddon)}\"" +
-                       $" -file \"{_wangTdCamp.FileInfo!.Value.PathToFile}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModRequiresAddon)}\"" +
+                       $" -file \"{Path.GetFullPath(_wangTdCamp.FileInfo!.Value.PathToFile)}\"" +
                        " -quick" +
                        " -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\Wang\\twindragon\"" +
@@ -954,14 +954,14 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_wangGame, _wangLooseMap, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentMod)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.FeatureMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.ModIncompatibleWithAddon)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.IncompatibleModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.DependentModWithCompatibleVersion)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.FeatureMod)}\"" +
                        $" -file \"{Directory.GetCurrentDirectory()}\\Data\\Addons\\Wang\\Maps\"" +
                        $" -map \"{CmdArgsTestData.LooseMap}\"" +
                        $" -quick" +
@@ -989,7 +989,7 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_ww2Game, _ww2Camp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        " -ww2gi" +
@@ -1034,7 +1034,7 @@ public sealed class RazeCmdArgumentsTests
                        $" -con \"{CmdArgsTestData.TcCon}\"" +
                        $" -addcon \"{CmdArgsTestData.TcCon1}\"" +
                        $" -addcon \"{CmdArgsTestData.TcCon2}\"" +
-                       $" -file \"{zipFilePath}\"" +
+                       $" -file \"{Path.GetFullPath(zipFilePath)}\"" +
                        " -quick" +
                        " -nosetup" +
                        $" -savedir \"{Directory.GetCurrentDirectory()}\\Data\\Saves\\Raze\\WW2GI\\ww2gi-tc\"" +
@@ -1062,12 +1062,12 @@ public sealed class RazeCmdArgumentsTests
         var args = raze.GetStartGameArgs(_ww2Game, _ww2PlatoonCamp, mods, [], true, true);
 
         var expected = $"" +
-                       $" -file \"{Path.Combine("D:", "Mods", CmdArgsTestData.EnabledMod)}\"" +
+                       $" -file \"{GetModPath(CmdArgsTestData.EnabledMod)}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef1}\"" +
                        $" -adddef \"{CmdArgsTestData.EnabledDef2}\"" +
                        " -ww2gi" +
                        " -gamegrp WW2GI.GRP" +
-                       $" -file \"{Path.Combine("D:", "Games", "WW2GI", "PLATOONL.DAT")}\"" +
+                       $" -file \"{Path.GetFullPath(Path.Combine("D:", "Games", "WW2GI", "PLATOONL.DAT"))}\"" +
                        " -con PLATOONL.DEF" +
                        " -quick" +
                        " -nosetup" +
@@ -1078,6 +1078,16 @@ public sealed class RazeCmdArgumentsTests
         CmdArgsAssert.Equal(expected, args);
 
         AssertRazeConfig(["D:/Games/WW2GI"], [$"{Directory.GetCurrentDirectory()}/Data/Addons/WW2GI/Mods"]);
+    }
+
+    /// <summary>
+    ///     Resolves a mod fixture to an absolute path for Raze's file argument.
+    /// </summary>
+    /// <param name="fileName">The mod file name.</param>
+    /// <returns>The fixture path resolved on the current platform.</returns>
+    private static string GetModPath(string fileName)
+    {
+        return Path.GetFullPath(Path.Combine("D:", "Mods", fileName));
     }
 
     /// <summary> Builds the expected Duke3D game and addon search directories from the test data layout. </summary>

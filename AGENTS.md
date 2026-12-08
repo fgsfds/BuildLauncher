@@ -52,9 +52,14 @@ dotnet test --project ./src/Tests.External/Tests.External.csproj --no-build
   hosts **Avalonia headless** UI tests and tests touching shared static state. Put any
   test that must not run concurrently here.
 - `Tests.External` and `Tests.Database` hit real external services.
-- `Tests.Database` validates `db/*.json` against the S3 bucket and requires
-  `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY` environment variables. It is not expected to
-  pass locally without those secrets; CI runs it separately on changes to `db/**`.
+- `Tests.Database` validates `db/*.json` against the configured Cloudflare Worker.
+  Permission tests use uniquely named objects under the test folders. Set
+  `UPLOAD_SECRET` to run local checks that require a valid Referer. CI runs these
+  checks only on `master` and reads the Worker endpoint from `db/data.json`.
+  Store `CLOUDFLARE_UPLOAD_REFERER` as an environment secret in the
+  `cloudflare-storage` GitHub Actions environment and restrict its deployment
+  branches to `master`. Store `SIGNPATH_API_TOKEN` in the `release-signing`
+  GitHub Actions environment with the same branch restriction.
 - `Benchmarks` uses BenchmarkDotNet and is not part of the test suite.
 
 Always run the affected unit test projects plus a build after a change. There is no

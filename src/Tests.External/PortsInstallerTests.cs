@@ -1,3 +1,4 @@
+using System.Net;
 ﻿using Core.All.Enums;
 using Core.All.Helpers;
 using Core.Client.Api;
@@ -44,6 +45,12 @@ public sealed class PortsInstallerTests
             return;
         }
 
+        var cancellationToken = TestContext.Current.CancellationToken;
+        if (port.PortEnum is PortEnum.EDuke32)
+        {
+            await CheckEDuke32FeedAvailabilityAsync(cancellationToken);
+        }
+
         Mock<IHttpClientFactory> httpFactory = new();
         httpFactory.Setup(x => x.CreateClient(string.Empty)).Returns(() => GetHttpClient());
         httpFactory.Setup(x => x.CreateClient(HttpClientEnum.GitHub.GetDescription())).Returns(() => GetHttpClient());
@@ -72,7 +79,7 @@ public sealed class PortsInstallerTests
 
         var installer = portInstallerFactory.Create(port);
 
-        var installResult = await installer.InstallAsync();
+        var installResult = await installer.InstallAsync(cancellationToken);
 
         Assert.True(installResult.IsSuccess, $"Port install failed: {installResult.Message}");
 
@@ -85,6 +92,33 @@ public sealed class PortsInstallerTests
         Assert.False(File.Exists(port.PortExeFilePath), "Port exe still exists.");
     }
 
+
+    /// <summary>
+    ///     Skips the live EDuke32 install while its release server is unavailable.
+    /// </summary>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    private static async Task CheckEDuke32FeedAvailabilityAsync(CancellationToken cancellationToken)
+    {
+        var endpoint = new PortsRepositoriesProvider().GetRepo(PortEnum.EDuke32).RepoUrl;
+        using var client = GetHttpClient();
+        try
+        {
+            using var response = await client.GetAsync(endpoint, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            Assert.SkipWhen(
+                response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout,
+                $"EDuke32 release server is unavailable (HTTP {(int)response.StatusCode})."
+                );
+            Assert.True(response.IsSuccessStatusCode, $"EDuke32 release feed returned HTTP {(int)response.StatusCode}.");
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError)
+        {
+            Assert.Skip($"EDuke32 release server is unreachable: {ex.Message}");
+        }
+        catch (OperationCanceledException ex) when (ex.InnerException is TimeoutException && !cancellationToken.IsCancellationRequested)
+        {
+            Assert.Skip("EDuke32 release server did not respond before the request timed out.");
+        }
+    }
 
     private static HttpClient GetHttpClient()
     {
