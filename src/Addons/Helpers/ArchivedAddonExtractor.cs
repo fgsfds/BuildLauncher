@@ -48,7 +48,7 @@ public sealed class ArchivedAddonExtractor
 
         try
         {
-            archive = ArchiveFactory.Open(pathToFile);
+            archive = ArchiveFactory.OpenArchive(pathToFile);
 
             if (archive.Entries.Any(static x => x.Key?.Equals("addons.grpinfo", StringComparison.OrdinalIgnoreCase) == true))
             {

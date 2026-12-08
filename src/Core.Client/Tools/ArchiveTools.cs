@@ -67,13 +67,13 @@ public sealed class ArchiveTools
             unpackTo
             );
 
-        using var archive = ArchiveFactory.Open(
+        await using var archive = await ArchiveFactory.OpenAsyncArchive(
             pathToArchive,
             new ReaderOptions
             {
                 LeaveStreamOpen = false
             }
-            );
+            ).ConfigureAwait(false);
 
         await archive.WriteToDirectoryAsync(
                       unpackTo,

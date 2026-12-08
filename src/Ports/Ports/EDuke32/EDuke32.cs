@@ -106,7 +106,7 @@ public class EDuke32 : BasePort
 
         Ensure.DirectoryExists(stopgapFolder);
 
-        using var archive = ZipArchive.Open(stream);
+        using var archive = ZipArchive.OpenArchive(stream);
         archive.WriteToDirectory(stopgapFolder);
     }
 

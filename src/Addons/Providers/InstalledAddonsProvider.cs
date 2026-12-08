@@ -841,7 +841,7 @@ public sealed class InstalledAddonsProvider : IDisposable
         }
         else
         {
-            using var archive = ArchiveFactory.Open(pathToFile);
+            using var archive = ArchiveFactory.OpenArchive(pathToFile);
 #pragma warning disable CA2007 // 'await using' on a nullable value type cannot be configured with ConfigureAwait
             await using var cover = ImageHelper.GetCoverFromArchive(archive);
             await using var preview = ImageHelper.GetPreviewFromArchive(archive);
