@@ -57,6 +57,7 @@ public static class GrpInfoProvider
                 Author = null,
                 ReleaseDate = null,
                 FileInfo = new(grpInfoFolder, Path.GetFileName(grp)),
+                GrpInfoPath = pathToGrpInfo,
                 DependentAddons = null,
                 IncompatibleAddons = null,
                 StartMap = null,

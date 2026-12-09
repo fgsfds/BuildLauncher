@@ -1059,9 +1059,6 @@ public sealed class InstalledAddonsProviderTests : IDisposable
             var grpPath = Path.Combine(grpInfoDir, "only.grp");
             File.WriteAllBytes(grpPath, new byte[3000]);
 
-            var txtPath = Path.Combine(grpInfoDir, "readme.txt");
-            File.WriteAllBytes(txtPath, new byte[3000]);
-
             var parsed = new ParsedAddonFile
             {
                 FileInfo = new AddonFilePathWrapper(grpInfoDir, "addons.grpinfo"),
@@ -1088,6 +1085,62 @@ public sealed class InstalledAddonsProviderTests : IDisposable
             {
                 Directory.Delete(grpInfoDir, true);
             }
+        }
+    }
+
+    /// <summary>
+    ///     Tests that deleting the last loose GRP preserves unrelated campaigns in the same directory.
+    /// </summary>
+    [Fact]
+    public void DeleteAddon_BaseAddon_LastLooseGrp_PreservesUnrelatedCampaigns()
+    {
+        var tempDir = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var campaignsDir = tempDir.CreateSubdirectory("Campaigns");
+            var grpInfoPath = Path.Combine(campaignsDir.FullName, "loose.grpinfo");
+            File.WriteAllText(
+                grpInfoPath, """
+                grpinfo
+                {
+                    name "Loose Campaign"
+                    size 3
+                }
+                """
+            );
+            var grpPath = Path.Combine(campaignsDir.FullName, "loose.grp");
+            File.WriteAllBytes(grpPath, [1, 2, 3]);
+
+            var zipPath = Path.Combine(campaignsDir.FullName, "other.zip");
+            byte[] zipContents = [4, 5, 6];
+            File.WriteAllBytes(zipPath, zipContents);
+            var otherCampaignDir = campaignsDir.CreateSubdirectory("other-campaign");
+            var manifestPath = Path.Combine(otherCampaignDir.FullName, "addon.json");
+            const string manifest = """{"id":"other-campaign"}""";
+            File.WriteAllText(manifestPath, manifest);
+
+            _installedAddonsProvider.AddAddon(new ParsedAddonFile
+            {
+                FileInfo = new(campaignsDir.FullName, "loose.grpinfo"),
+                SupportedGame = GameEnum.Duke3D,
+                Manifest = null,
+                GridHash = null,
+                PreviewHash = null
+            });
+            var looseCampaign = _installedAddonsProvider.GetInstalledAddonsByType(AddonTypeEnum.TC)
+                                                        .Single(c => c.AddonId.Id == "loose_campaign");
+
+            _installedAddonsProvider.DeleteAddon(looseCampaign);
+
+            Assert.False(File.Exists(grpPath));
+            Assert.False(File.Exists(grpInfoPath));
+            Assert.Equal(zipContents, File.ReadAllBytes(zipPath));
+            Assert.Equal(manifest, File.ReadAllText(manifestPath));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
         }
     }
 

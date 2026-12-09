@@ -8,6 +8,11 @@ namespace Addons.Addons;
 public sealed class DukeCampaign : BaseAddon
 {
     /// <summary>
+    ///     Path to the GRPINFO file used to discover this loose GRP campaign, if applicable.
+    /// </summary>
+    internal string? GrpInfoPath { get; init; }
+
+    /// <summary>
     ///     Main .con file
     /// </summary>
     public required string? MainCon { get; init; }

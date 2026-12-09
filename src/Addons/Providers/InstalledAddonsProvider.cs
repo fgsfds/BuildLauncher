@@ -490,31 +490,13 @@ public sealed class InstalledAddonsProvider : IDisposable
                 File.Delete(bloodIni);
             }
         }
-        else if (fileInfo.IsFolder)
+        else if (addon is DukeCampaign { GrpInfoPath: { } grpInfoPath })
         {
-            var pathToFolder = fileInfo.PathToFolder;
-            var grpInfoFile = Directory.GetFiles(pathToFolder, "*.grpinfo").FirstOrDefault();
-
-            if (grpInfoFile is not null)
-            {
-                var pathToFile = fileInfo.PathToFile;
-
-                if (File.Exists(pathToFile))
-                {
-                    File.Delete(pathToFile);
-                }
-
-                var remainingGrps = Directory.GetFiles(pathToFolder, "*.grp");
-
-                if (remainingGrps.Length == 0)
-                {
-                    Directory.Delete(pathToFolder, recursive: true);
-                }
-            }
-            else
-            {
-                Directory.Delete(pathToFolder, true);
-            }
+            DeleteLooseGrp(fileInfo.ManifestFileName, grpInfoPath);
+        }
+        else if (fileInfo.IsFolder && !Directory.EnumerateFiles(fileInfo.PathToFolder, "*.grpinfo").Any())
+        {
+            Directory.Delete(fileInfo.PathToFolder, recursive: true);
         }
         else
         {
@@ -535,6 +517,33 @@ public sealed class InstalledAddonsProvider : IDisposable
         }
 
         AddonsChangedEvent?.Invoke(_game.GameEnum, addon.Type);
+    }
+
+    /// <summary>
+    ///     Removes a loose GRP and cleans up its metadata once no sibling GRPs remain.
+    /// </summary>
+    /// <param name="grpFileName">Filename of the selected GRP.</param>
+    /// <param name="grpInfoPath">Path to the GRPINFO file that described the campaign.</param>
+    private void DeleteLooseGrp(string grpFileName, string grpInfoPath)
+    {
+        var folder = Path.GetDirectoryName(grpInfoPath)!;
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+
+        File.Delete(Path.Combine(folder, grpFileName));
+        if (Directory.EnumerateFiles(folder, "*.grp").Any())
+        {
+            return;
+        }
+
+        File.Delete(grpInfoPath);
+        if (Path.GetRelativePath(_game.CampaignsFolderPath, folder) != "." &&
+            !Directory.EnumerateFileSystemEntries(folder).Any())
+        {
+            Directory.Delete(folder);
+        }
     }
 
     /// <summary>
