@@ -17,15 +17,30 @@ jobs:
     runs-on: windows-latest
     environment: release-signing
     if: >
-      github.event_name == 'workflow_dispatch' || 
+      github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[release]'))
+    env:
+      RELEASE_SHA: ${{ (github.event_name == 'workflow_dispatch' && github.sha) || github.event.workflow_run.head_sha }}
     outputs:
+      release_sha: ${{ steps.verify_commit.outputs.sha }}
       version_nodots: ${{ steps.get_version.outputs.version_nodots }}
       version_dotted: ${{ steps.get_version.outputs.version_dotted }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+
+      - name: Verify release commit
+        id: verify_commit
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:RELEASE_SHA) {
+            throw "Expected release commit $env:RELEASE_SHA but checked out $head."
+          }
+          "sha=$head" >> $env:GITHUB_OUTPUT
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
@@ -88,16 +103,44 @@ jobs:
     needs:
       - build-windows
     steps:
+      - name: Checkout verified release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.build-windows.outputs.release_sha }}
+
       - name: Download Windows artifact
         uses: actions/download-artifact@v8
         with:
           name: buildlauncher-win
           path: publish/signed
 
+      - name: Create or verify release tag
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.build-windows.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.build-windows.outputs.version_dotted }}
+        run: |
+          tag_ref="refs/tags/$RELEASE_TAG"
+          tag_refs=$(git ls-remote --tags origin "$tag_ref" "${tag_ref}^{}")
+          if [[ -z "$tag_refs" ]]; then
+            git push origin "$RELEASE_SHA:$tag_ref"
+          else
+            tag_commit=$(awk -v ref="$tag_ref" '
+              $2 == ref { direct = $1 }
+              $2 == ref "^{}" { peeled = $1 }
+              END { print (peeled != "" ? peeled : direct) }
+            ' <<< "$tag_refs")
+            if [[ "$tag_commit" != "$RELEASE_SHA" ]]; then
+              printf 'Tag %s points to %s, expected %s.\n' "$RELEASE_TAG" "$tag_commit" "$RELEASE_SHA" >&2
+              exit 1
+            fi
+          fi
+
       - name: Create release (and upload assets)
         uses: ncipollo/release-action@v1
         with:
-          tag: ${{ needs.build-windows.outputs.version_dotted}}
+          tag: ${{ needs.build-windows.outputs.version_dotted }}
+          commit: ${{ needs.build-windows.outputs.release_sha }}
           name: v${{ needs.build-windows.outputs.version_dotted }}
           body: Automated release created by GitHub Actions.
           artifacts: publish/**/*.zip
