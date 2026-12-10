@@ -61,11 +61,17 @@ public sealed class Crc32HelperTests : IDisposable
         Assert.Equal(10, hex.Length); // 0x + 8 hex chars
     }
 
-    [Fact]
-    public void GetCrc32_EmptyFile_ReturnsHash()
+    /// <summary>Verifies the numeric and hexadecimal results against standard CRC-32 values.</summary>
+    /// <param name="contents">Text to hash without a byte-order mark.</param>
+    /// <param name="expected">Known CRC-32 value.</param>
+    /// <param name="expectedHex">Known CRC-32 value formatted for manifests.</param>
+    [Theory]
+    [InlineData("", 0L, "0x00000000")]
+    [InlineData("123456789", 0xCBF43926L, "0xCBF43926")]
+    public void GetCrc32_KnownVectors_ReturnsExpectedHash(string contents, long expected, string expectedHex)
     {
-        File.WriteAllText(_tempFile, "");
-        var crc = Crc32Helper.GetCrc32(_tempFile);
-        Assert.True(crc >= 0);
+        File.WriteAllText(_tempFile, contents);
+        Assert.Equal(expected, Crc32Helper.GetCrc32(_tempFile));
+        Assert.Equal(expectedHex, Crc32Helper.GetCrc32Hex(_tempFile));
     }
 }

@@ -1,5 +1,4 @@
 ﻿using System.Collections.Immutable;
-using System.Security.Cryptography;
 using Core.All;
 using Core.All.Enums;
 using Core.All.Helpers;
@@ -269,7 +268,7 @@ public sealed class DownloadableAddonsProvider
                 return new(ResultEnum.Error, string.Empty);
             }
 
-            var doesHashMatch = await CheckFileHashAsync(pathToFile, addon.Sha256, cancellationToken).ConfigureAwait(false);
+            var doesHashMatch = await Sha256Helper.MatchesAsync(pathToFile, addon.Sha256, cancellationToken).ConfigureAwait(false);
 
             if (!doesHashMatch)
             {
@@ -302,20 +301,6 @@ public sealed class DownloadableAddonsProvider
             _filesDownloader.ProgressChanged -= OnProgressChanged;
             _archiveTools.ProgressChanged -= OnProgressChanged;
         }
-    }
-
-    private static async Task<bool> CheckFileHashAsync(
-        string filePath,
-        string expectedHash,
-        CancellationToken cancellationToken
-        )
-    {
-        var stream = File.OpenRead(filePath);
-        await using var streamScope = stream.ConfigureAwait(false);
-        var actualHash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
-        var actualHashStr = Convert.ToHexString(actualHash);
-
-        return expectedHash.Equals(actualHashStr, StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnProgressChanged(object? sender, float e)

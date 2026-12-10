@@ -1,6 +1,6 @@
-﻿using System.Security.Cryptography;
-using Core.All;
+﻿using Core.All;
 using Core.All.Serializable.Downloadable;
+using Core.Client.Helpers;
 using Core.Client.Interfaces;
 using Core.Client.Tools;
 using Microsoft.Extensions.Logging;
@@ -51,39 +51,6 @@ public abstract class InstallerBase<T>
     public Progress<float> Progress { get; init; } = new();
 
     /// <summary>
-    ///     Verifies the SHA-256 hash of a downloaded file against the expected value.
-    /// </summary>
-    /// <param name="filePath">Path to the downloaded file.</param>
-    /// <param name="hashStr">Expected hash string, optionally prefixed with "sha256:".</param>
-    /// <returns>true if the hash matches or hashStr is null; otherwise, false.</returns>
-    private static async Task<bool> CheckFileHashAsync(
-        string filePath,
-        string? hashStr
-        )
-    {
-        if (hashStr is null)
-        {
-            return true;
-        }
-
-        const string Sha = "sha256:";
-
-        if (hashStr.StartsWith(Sha, StringComparison.OrdinalIgnoreCase))
-        {
-            hashStr = hashStr[Sha.Length..];
-        }
-
-        var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.None);
-        await using var fileStreamScope = fileStream.ConfigureAwait(false);
-        using var sha256 = SHA256.Create();
-
-        var hashBytes = sha256.ComputeHash(fileStream);
-        var localFileHash = Convert.ToHexString(hashBytes);
-
-        return hashStr.Equals(localFileHash, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
     ///     Performs post install actions.
     /// </summary>
     protected abstract void PostInstall();
@@ -108,6 +75,8 @@ public abstract class InstallerBase<T>
     /// </summary>
     public async Task<Result> InstallAsync(CancellationToken cancellationToken = default)
     {
+        var installationStarted = false;
+        string? downloadedArchivePath = null;
         try
         {
             _filesDownloader.ProgressChanged += OnProgressChanged;
@@ -129,9 +98,11 @@ public abstract class InstallerBase<T>
                 return isDownloaded;
             }
 
+            downloadedArchivePath = filePath;
             cancellationToken.ThrowIfCancellationRequested();
 
-            var isHashCorrect = await CheckFileHashAsync(filePath, release.Hash).ConfigureAwait(false);
+            var isHashCorrect = release.Hash is null ||
+                                await Sha256Helper.MatchesAsync(filePath, release.Hash, cancellationToken).ConfigureAwait(false);
 
             if (!isHashCorrect)
             {
@@ -145,6 +116,7 @@ public abstract class InstallerBase<T>
 
             cancellationToken.ThrowIfCancellationRequested();
 
+            installationStarted = true;
             Backup();
 
             await _archiveTools.UnpackArchiveAsync(filePath, _instance.InstallFolderPath, cancellationToken).ConfigureAwait(false);
@@ -156,6 +128,22 @@ public abstract class InstallerBase<T>
             PostInstall();
 
             return new(ResultEnum.Success, string.Empty);
+        }
+        catch (OperationCanceledException) when (!installationStarted && cancellationToken.IsCancellationRequested)
+        {
+            if (downloadedArchivePath is not null)
+            {
+                try
+                {
+                    File.Delete(downloadedArchivePath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(ex, "Could not remove cancelled download {ArchivePath}.", downloadedArchivePath);
+                }
+            }
+
+            return new(ResultEnum.Cancelled, string.Empty);
         }
         catch (Exception ex)
         {
