@@ -662,10 +662,10 @@ public sealed class AutoloadModsValidatorTests
     }
 
     /// <summary>
-    ///     Tests that a mod with a dependency satisfied by a disabled mod passes validation.
+    ///     Tests that a disabled mod cannot satisfy another mod's dependency.
     /// </summary>
     [Fact]
-    public void ValidateAutoloadMod_DependencyOnDisabledMod_ReturnTrue()
+    public void ValidateAutoloadMod_DependencyOnDisabledMod_ReturnsFalse()
     {
         var mod = CreateMod(
             "dependentMod", "1.0", DukeGame, dependentAddons: new Dictionary<string, string?>
@@ -681,7 +681,30 @@ public sealed class AutoloadModsValidatorTests
 
         var result = AutoloadModsValidator.ValidateAutoloadMod(mod, campaign, [disabledMod], []);
 
-        Assert.True(result);
+        Assert.False(result);
+    }
+
+    /// <summary>Verifies several matching versions satisfy only their own dependency.</summary>
+    /// <param name="requiresMissingMod">Whether a second, unsatisfied dependency is required.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ValidateAutoloadMod_MultipleMatchingVersions_SatisfyOnlyOneRequirement(bool requiresMissingMod)
+    {
+        var dependencies = new Dictionary<string, string?> { ["helper"] = ">=1.0" };
+        if (requiresMissingMod)
+        {
+            dependencies.Add("missing", null);
+        }
+
+        var mod = CreateMod("dependent", "1.0", DukeGame, dependentAddons: dependencies);
+        var campaign = CreateCampaign("campaign", "1.0", DukeGame);
+        var first = CreateMod("helper", "1.0", DukeGame);
+        var second = CreateMod("HELPER", "2.0", DukeGame);
+
+        var result = AutoloadModsValidator.ValidateAutoloadMod(mod, campaign, [first, second], []);
+
+        Assert.Equal(!requiresMissingMod, result);
     }
 
     /// <summary>

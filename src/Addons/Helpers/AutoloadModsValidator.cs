@@ -84,6 +84,10 @@ public static class AutoloadModsValidator
     /// <summary>
     ///     Checks whether the dependent addons of the autoload mod are satisfied by the campaign or other enabled mods.
     /// </summary>
+    /// <param name="autoloadMod">The mod whose dependencies are being checked.</param>
+    /// <param name="campaign">The selected campaign.</param>
+    /// <param name="mods">The installed mods.</param>
+    /// <returns>Whether each dependency has a match.</returns>
     private static bool CheckDependencies(
         AutoloadMod autoloadMod,
         BaseAddon campaign,
@@ -95,42 +99,30 @@ public static class AutoloadModsValidator
             return true;
         }
 
-        byte passedDependenciesCount = 0;
-
-        foreach (var dependentAddon in autoloadMod.DependentAddons)
+        foreach (var dependency in autoloadMod.DependentAddons)
         {
-            if (campaign.AddonId.Id.Equals(dependentAddon.Key, StringComparison.OrdinalIgnoreCase) &&
-                (dependentAddon.Value is null || VersionComparer.Compare(campaign.AddonId.Version, dependentAddon.Value)))
+            if (campaign.AddonId.Id.Equals(dependency.Key, StringComparison.OrdinalIgnoreCase) &&
+                (dependency.Value is null || VersionComparer.Compare(campaign.AddonId.Version, dependency.Value)))
             {
-                passedDependenciesCount++;
-
                 continue;
             }
 
             if (campaign.DependentAddons is not null &&
-                campaign.DependentAddons.TryGetValue(dependentAddon.Key, out var dependentAddonVersion) &&
-                (dependentAddon.Value is null || VersionComparer.Compare(dependentAddonVersion, dependentAddon.Value)))
+                campaign.DependentAddons.TryGetValue(dependency.Key, out var campaignDependencyVersion) &&
+                (dependency.Value is null || VersionComparer.Compare(campaignDependencyVersion, dependency.Value)))
             {
-                passedDependenciesCount++;
-
                 continue;
             }
 
-            foreach (var addon in mods)
+            if (!mods.Any(addon => addon is AutoloadMod { IsEnabled: true } &&
+                                  addon.AddonId.Id.Equals(dependency.Key, StringComparison.OrdinalIgnoreCase) &&
+                                  (dependency.Value is null || VersionComparer.Compare(addon.AddonId.Version, dependency.Value))))
             {
-                if (!dependentAddon.Key.Equals(addon.AddonId.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (dependentAddon.Value is null || VersionComparer.Compare(addon.AddonId.Version, dependentAddon.Value))
-                {
-                    passedDependenciesCount++;
-                }
+                return false;
             }
         }
 
-        return autoloadMod.DependentAddons.Count == passedDependenciesCount;
+        return true;
     }
 
     /// <summary>
