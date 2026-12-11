@@ -56,11 +56,6 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
 
     private readonly ILogger<DownloadsViewModel> _logger;
 
-    /// <summary>
-    ///     The cancellation token source for download operations.
-    /// </summary>
-    private CancellationTokenSource? _cancellationTokenSource;
-
 
     /// <summary>
     ///     Initializes a new instance of the <see cref="DownloadsViewModel" /> class.
@@ -93,7 +88,7 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
     {
         _installedAddonsProvider.AddonsChangedEvent -= OnAddonChanged;
         SelectedDownloads.CollectionChanged -= OnSelectedDownloadsChanged;
-        _cancellationTokenSource?.Dispose();
+        DownloadAddonCommand.Cancel();
     }
 
     /// <summary>
@@ -131,7 +126,6 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(SelectedDownloadableDescription));
         OnPropertyChanged(nameof(DownloadButtonText));
-        DownloadAddonCommand.NotifyCanExecuteChanged();
     }
 
 
@@ -225,10 +219,11 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
     public IReadOnlyCollection<FilterItemEnum> FilterItems { get; } = [.. Enum.GetValues<FilterItemEnum>()];
 
     /// <summary>
-    ///     Gets or sets whether a download is in progress.
+    ///     Gets or sets whether a download or catalog refresh is in progress.
     /// </summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CancelDownloadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadAddonCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UpdateCommand))]
     private bool _isInProgress;
 
     /// <summary>
@@ -292,9 +287,14 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
     /// <summary>
     ///     Update downloadable list
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStartOperation))]
     private async Task UpdateAsync(bool? createNew)
     {
+        if (!CanStartOperation())
+        {
+            return;
+        }
+
         try
         {
             IsInProgress = true;
@@ -316,7 +316,7 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogCritical(ex, "=== Error while updating downloadable addons ===");
+            LogCatalogRefreshFailed(ex, Game.GameEnum);
         }
         finally
         {
@@ -326,68 +326,47 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
 
 
     /// <summary>
-    ///     Download selected addon
+    ///     Downloads the selected addons.
     /// </summary>
-    [RelayCommand(CanExecute = nameof(DownloadSelectedAddonCanExecute))]
-    private async Task DownloadAddon()
+    /// <param name="cancellationToken">Cancels the active download batch.</param>
+    [RelayCommand(CanExecute = nameof(CanStartOperation), IncludeCancelCommand = true)]
+    private async Task DownloadAddonAsync(CancellationToken cancellationToken)
     {
-        DownloadableAddonJsonModel? _currentDownloadable = null;
+        if (!CanStartOperation() || SelectedDownloads is null or [])
+        {
+            return;
+        }
+
+        List<DownloadableAddonJsonModel> filesToDownload = [.. SelectedDownloads];
+        DownloadableAddonJsonModel? currentAddon = null;
 
         try
         {
-            if (SelectedDownloads is null or [])
-            {
-                return;
-            }
-
-            List<DownloadableAddonJsonModel> filesToDownload = [.. SelectedDownloads];
-
             IsInProgress = true;
-
-            _cancellationTokenSource = new();
-
             _downloadableAddonsProvider.Progress.ProgressChanged += OnProgressChanged;
 
-            byte downloadCount = 1;
-
-            foreach (var item in filesToDownload)
+            for (var index = 0; index < filesToDownload.Count; index++)
             {
-                _currentDownloadable = item;
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = filesToDownload[index];
+                currentAddon = item;
+                ProgressMessage = $"Downloading {item.Title}. File {index + 1} of {filesToDownload.Count}.";
 
-                if (_cancellationTokenSource.IsCancellationRequested)
+                var result = await _downloadableAddonsProvider.DownloadAddonAsync(item, cancellationToken).ConfigureAwait(true);
+                if (result.ResultEnum is ResultEnum.Cancelled)
                 {
-                    throw new OperationCanceledException(_cancellationTokenSource.Token);
+                    NotificationsHelper.Show("Downloading cancelled.", NotificationType.Warning);
+                    return;
                 }
 
-                ProgressMessage = $"Downloading {item.Title}. File {downloadCount} of {filesToDownload.Count}.";
-
-                var isDownloaded = await _downloadableAddonsProvider.DownloadAddonAsync(item, _cancellationTokenSource.Token).ConfigureAwait(true);
-
-                if (!isDownloaded.IsSuccess)
+                if (!result.IsSuccess)
                 {
-                    if (isDownloaded.ResultEnum is ResultEnum.Cancelled)
-                    {
-                        NotificationsHelper.Show(
-                            $"Downloading cancelled.",
-                            NotificationType.Warning
-                            );
-                    }
-                    else
-                    {
-                        NotificationsHelper.Show(
-                            $"Error while downloading {item.Title}.",
-                            NotificationType.Error
-                            );
-                    }
-
+                    NotificationsHelper.Show($"Error while downloading {item.Title}.", NotificationType.Error);
                 }
-
-                downloadCount++;
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            //nothing to do
         }
         catch (Exception ex)
         {
@@ -396,11 +375,10 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
                 NotificationType.Error
                 );
 
-            _logger.LogCritical(ex, $"=== Error while downloading addon {_currentDownloadable?.DownloadUrl} ===");
+            LogDownloadFailed(ex, currentAddon?.Id, currentAddon?.Version, currentAddon?.DownloadUrl);
         }
         finally
         {
-            _cancellationTokenSource?.Dispose();
             _downloadableAddonsProvider.Progress.ProgressChanged -= OnProgressChanged;
             OnProgressChanged(null, 0);
             IsInProgress = false;
@@ -408,25 +386,23 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    ///     Determines whether the download command can execute.
-    /// </summary>
-    private bool DownloadSelectedAddonCanExecute => true; /*SelectedDownloadable is not null;*/
+    /// <summary>Determines whether a download or refresh can start.</summary>
+    /// <returns>Whether the page is idle.</returns>
+    private bool CanStartOperation() => !IsInProgress;
 
+    /// <summary>Logs a catalog refresh failure with the affected game.</summary>
+    /// <param name="exception">The refresh failure.</param>
+    /// <param name="game">The game whose catalog was requested.</param>
+    [LoggerMessage(Level = LogLevel.Critical, Message = "Error while updating downloadable addons for {Game}.")]
+    private partial void LogCatalogRefreshFailed(Exception exception, GameEnum game);
 
-    /// <summary>
-    ///     Cancel addon download
-    /// </summary>
-    [RelayCommand(CanExecute = nameof(CancelDownloadCanExecute))]
-    private void CancelDownload()
-    {
-        _cancellationTokenSource?.Cancel();
-    }
-
-    /// <summary>
-    ///     Determines whether the cancel download command can execute.
-    /// </summary>
-    private bool CancelDownloadCanExecute => IsInProgress;
+    /// <summary>Logs a download failure with the selected addon and release.</summary>
+    /// <param name="exception">The download failure.</param>
+    /// <param name="addonId">The selected addon identifier.</param>
+    /// <param name="version">The selected addon version.</param>
+    /// <param name="downloadUrl">The selected archive URL.</param>
+    [LoggerMessage(Level = LogLevel.Critical, Message = "Error while downloading addon {AddonId} version {Version} from {DownloadUrl}.")]
+    private partial void LogDownloadFailed(Exception exception, string? addonId, string? version, Uri? downloadUrl);
 
 
     /// <summary>

@@ -238,6 +238,8 @@ public sealed partial class PortViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanBeInstalled))]
+    [NotifyCanExecuteChangedFor(nameof(UninstallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenFolderCommand))]
     private bool _isInProgress;
 
     /// <summary>
@@ -322,9 +324,9 @@ public sealed partial class PortViewModel : ObservableObject
 
 
     /// <summary>
-    ///     Force check for updates
+    ///     Uninstalls the port.
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanManagePort))]
     private void Uninstall()
     {
         try
@@ -359,7 +361,7 @@ public sealed partial class PortViewModel : ObservableObject
     /// <summary>
     ///     Open port folder
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanManagePort))]
     private void OpenFolder()
     {
         try
@@ -377,6 +379,10 @@ public sealed partial class PortViewModel : ObservableObject
             _logger.LogWarning(ex, "Failed to open port folder: {Path}", Port.InstallFolderPath);
         }
     }
+
+    /// <summary>Determines whether port management commands can run.</summary>
+    /// <returns>Whether the port is idle.</returns>
+    private bool CanManagePort() => !IsInProgress;
 
     #endregion
 }

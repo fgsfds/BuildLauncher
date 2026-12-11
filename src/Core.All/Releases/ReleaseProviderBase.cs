@@ -13,7 +13,7 @@ namespace Core.All.Releases;
 ///     Base class for providers that fetch release info from GitHub or other sources.
 /// </summary>
 /// <typeparam name="T">Enum type identifying the entity (port, tool, app) being queried.</typeparam>
-public abstract class ReleaseProviderBase<T> where T : Enum
+public abstract partial class ReleaseProviderBase<T> where T : Enum
 {
     private readonly IHttpClientFactory _httpClientFactory;
 
@@ -58,7 +58,7 @@ public abstract class ReleaseProviderBase<T> where T : Enum
     {
         try
         {
-            _logger.LogInformation($"Looking for new {e} release.");
+            _logger.LogInformation("Looking for a new release for {Release}.", e);
 
             var repo = _repositoriesProvider.GetRepo(e);
 
@@ -71,7 +71,7 @@ public abstract class ReleaseProviderBase<T> where T : Enum
         }
         catch (Exception ex)
         {
-            _logger.LogCritical(ex, $"Error while getting latest release for {e}.");
+            LogReleaseLookupFailed(ex, e);
 
             return null;
         }
@@ -108,7 +108,7 @@ public abstract class ReleaseProviderBase<T> where T : Enum
                         Hash = winAss.Digest
                     };
 
-                    _logger.LogInformation($"Latest Windows release for {key}: {result[OSEnum.Windows].Version}.");
+                    LogReleaseFound(key, OSEnum.Windows, result[OSEnum.Windows].Version);
 
                     foundWindows = true;
                 }
@@ -131,7 +131,7 @@ public abstract class ReleaseProviderBase<T> where T : Enum
                         Hash = linAss.Digest
                     };
 
-                    _logger.LogInformation($"Latest Linux release for {key}: {result[OSEnum.Linux].Version}.");
+                    LogReleaseFound(key, OSEnum.Linux, result[OSEnum.Linux].Version);
 
                     foundLinux = true;
                 }
@@ -259,4 +259,17 @@ public abstract class ReleaseProviderBase<T> where T : Enum
     {
         return repo.VersionSelector?.Invoke(release, asset) ?? release.TagName;
     }
+
+    /// <summary>Logs the selected release for one operating system.</summary>
+    /// <param name="release">The application, port, or tool associated with the release.</param>
+    /// <param name="platform">The operating system for which the release was found.</param>
+    /// <param name="version">The selected release version.</param>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Selected {Platform} release {Version} for {Release}.")]
+    private partial void LogReleaseFound(T release, OSEnum platform, string version);
+
+    /// <summary>Logs a failure when finding the latest release.</summary>
+    /// <param name="exception">The lookup failure.</param>
+    /// <param name="release">The application, port, or tool whose release was requested.</param>
+    [LoggerMessage(Level = LogLevel.Critical, Message = "Error while getting latest release for {Release}.")]
+    private partial void LogReleaseLookupFailed(Exception exception, T release);
 }

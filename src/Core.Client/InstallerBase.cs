@@ -11,7 +11,7 @@ namespace Core.Client;
 ///     Provides a base implementation for installing and uninstalling ports and tools.
 /// </summary>
 /// <typeparam name="T">The type of installable item.</typeparam>
-public abstract class InstallerBase<T>
+public abstract partial class InstallerBase<T>
     where T : IInstallable
 {
     private readonly ArchiveTools _archiveTools;
@@ -147,7 +147,7 @@ public abstract class InstallerBase<T>
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, $"Error while installing {_instance.ToString()}.");
+            LogInstallFailed(ex, _instance.ToString());
             Uninstall();
 
             return new(ResultEnum.Error, ex.ToString());
@@ -165,4 +165,10 @@ public abstract class InstallerBase<T>
     /// <param name="_">Unused sender parameter.</param>
     /// <param name="e">Progress value.</param>
     private void OnProgressChanged(object? _, float e) => ((IProgress<float>)Progress).Report(e);
+
+    /// <summary>Logs an installation failure with the affected port or tool.</summary>
+    /// <param name="exception">The installation failure.</param>
+    /// <param name="installable">The affected port or tool.</param>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Error while installing {Installable}.")]
+    private partial void LogInstallFailed(Exception exception, string? installable);
 }
