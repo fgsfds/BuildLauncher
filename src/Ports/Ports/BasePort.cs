@@ -217,7 +217,7 @@ public abstract class BasePort : IInstallable
         }
         else
         {
-            sb.AppendGameArgs(game, addon);
+            sb.AppendGameArgs(game, addon, enabledOptions);
         }
 
         sb.AppendOptionsArgs(enabledOptions);

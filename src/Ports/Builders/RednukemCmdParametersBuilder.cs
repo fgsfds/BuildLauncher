@@ -46,7 +46,11 @@ public sealed class RednukemCmdParametersBuilder : EDuke32CmdParametersBuilder
         }
         else if (addon.DependentAddons?.ContainsKey(nameof(RedneckAddonEnum.Route66)) is true)
         {
-            _ = Append($@" {Port.CmdArguments.AddDirectory}""{game.GameInstallFolder}"" -x GAME66.CON");
+            _ = Append($@" {Port.CmdArguments.AddDirectory}""{game.GameInstallFolder}""");
+            if (!HasMainConOption)
+            {
+                _ = Append(" -x GAME66.CON");
+            }
         }
         else
         {

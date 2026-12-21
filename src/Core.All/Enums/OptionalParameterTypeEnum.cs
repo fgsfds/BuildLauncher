@@ -13,5 +13,10 @@ public enum OptionalParameterTypeEnum
     /// <summary>
     ///     INI file parameter.
     /// </summary>
-    INI
+    INI,
+
+    /// <summary>
+    ///     Main CON file replacement.
+    /// </summary>
+    CON
 }

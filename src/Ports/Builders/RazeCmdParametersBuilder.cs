@@ -193,7 +193,7 @@ public sealed class RazeCmdParametersBuilder : CmdParametersBuilder
         if (rCamp.AddonId.Id.Equals(nameof(RedneckAddonEnum.Route66), StringComparison.OrdinalIgnoreCase) ||
             rCamp.DependentAddons?.ContainsKey(nameof(RedneckAddonEnum.Route66)) is true)
         {
-            if (rCamp.MainCon is null)
+            if (!HasMainConOption && rCamp.MainCon is null)
             {
                 _ = Append(" -route66");
             }

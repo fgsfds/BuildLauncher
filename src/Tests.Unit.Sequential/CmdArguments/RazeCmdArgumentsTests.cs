@@ -720,6 +720,49 @@ public sealed class RazeCmdArgumentsTests
     }
 
     /// <summary>
+    ///     Verifies that Raze loads an alternative main CON without selecting Route 66's built-in CON.
+    /// </summary>
+    [Fact]
+    public void Route66ConOptionTest()
+    {
+        var campaign = CampaignTestFactory.CreateDukeCampaign(
+            "route66-option", GameEnum.Redneck,
+            new AddonFilePathWrapper(Path.Combine(_redneckGame.GameInstallFolder!, "route66-option.zip"), "addon.json"),
+            dependentAddons: new Dictionary<string, string?> { [nameof(RedneckAddonEnum.Route66)] = null },
+            additionalCons: ["EXTRA.CON"],
+            options: new()
+            {
+                ["first"] = new() { ["FIRST.CON"] = OptionalParameterTypeEnum.CON },
+                ["second"] = new() { ["SECOND.CON"] = OptionalParameterTypeEnum.CON }
+            });
+
+        var args = new Raze().GetStartGameArgs(_redneckGame, campaign, [], ["first", "second"], false, true);
+
+        Assert.DoesNotContain(" -route66", args, StringComparison.Ordinal);
+        Assert.Contains(" -art TILESA66.ART TILESB66.ART", args, StringComparison.Ordinal);
+        Assert.DoesNotContain(" -con \"FIRST.CON\"", args, StringComparison.Ordinal);
+        Assert.Contains(" -con \"SECOND.CON\"", args, StringComparison.Ordinal);
+        Assert.Contains(" -addcon \"EXTRA.CON\"", args, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Verifies that Raze replaces NAM's default main CON when an option is enabled.
+    /// </summary>
+    [Fact]
+    public void NamConOptionTest()
+    {
+        var campaign = CampaignTestFactory.CreateDukeCampaign(
+            "nam-option", GameEnum.NAM,
+            new AddonFilePathWrapper(Path.Combine(_namGame.GameInstallFolder!, "nam-option.zip"), "addon.json"),
+            options: new() { ["alternate"] = new() { ["ALTERNATE.CON"] = OptionalParameterTypeEnum.CON } });
+
+        var args = new Raze().GetStartGameArgs(_namGame, campaign, [], ["alternate"], false, true);
+
+        Assert.DoesNotContain(" -con GAME.CON", args, StringComparison.Ordinal);
+        Assert.Contains(" -con \"ALTERNATE.CON\"", args, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     ///     Verifies that Raze reads the selected Blood INI before the campaign fallback.
     /// </summary>
     [Fact]

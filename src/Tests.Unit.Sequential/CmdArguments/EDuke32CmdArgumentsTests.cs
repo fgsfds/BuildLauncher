@@ -48,6 +48,30 @@ public sealed class EDuke32CmdArgumentsTests
     }
 
     /// <summary>
+    ///     Verifies that an enabled CON option replaces the main script without removing modules.
+    /// </summary>
+    /// <param name="enableOption">Whether to enable the replacement.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MainConOptionTest(bool enableOption)
+    {
+        var campaign = CampaignTestFactory.CreateDukeCampaign(
+            "con-option", GameEnum.Duke3D,
+            new AddonFilePathWrapper(Path.Combine(_dukeGame.GameInstallFolder!, "con-option.zip"), "addon.json"),
+            mainCon: "MAIN.CON", additionalCons: ["EXTRA.CON"],
+            options: new() { ["alternate"] = new() { ["ALTERNATE SCRIPT.CON"] = OptionalParameterTypeEnum.CON, ["EXTRA.DEF"] = OptionalParameterTypeEnum.DEF } });
+
+        var port = new EDuke32();
+        var args = port.GetStartGameArgs(_dukeGame, campaign, [], enableOption ? ["alternate"] : [], false, true);
+
+        Assert.Contains(enableOption ? " -x \"ALTERNATE SCRIPT.CON\"" : " -x \"MAIN.CON\"", args, StringComparison.Ordinal);
+        Assert.DoesNotContain(enableOption ? " -x \"MAIN.CON\"" : " -x \"ALTERNATE SCRIPT.CON\"", args, StringComparison.Ordinal);
+        Assert.Contains(" -mx \"EXTRA.CON\"", args, StringComparison.Ordinal);
+        Assert.Equal(enableOption, args.Contains(" -mh \"EXTRA.DEF\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     ///     Tests the EDuke32 command-line arguments for the Duke base game with standard mods.
     /// </summary>
     [Fact]

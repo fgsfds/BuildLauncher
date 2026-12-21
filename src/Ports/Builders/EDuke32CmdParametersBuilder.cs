@@ -53,7 +53,7 @@ public class EDuke32CmdParametersBuilder : CmdParametersBuilder
 
                     _ = Append($" {Port.CmdArguments.AddGrp}DUKEDC.GRP");
 
-                    if (addonPath is not null && File.Exists(Path.Combine(addonPath, "DUKEDC.CON")))
+                    if (!HasMainConOption && addonPath is not null && File.Exists(Path.Combine(addonPath, "DUKEDC.CON")))
                     {
                         _ = Append($" {Port.CmdArguments.MainCon}DUKEDC.CON");
                     }
@@ -68,7 +68,11 @@ public class EDuke32CmdParametersBuilder : CmdParametersBuilder
                         _ = Append($@" {Port.CmdArguments.AddDirectory}""{addonPath}""");
                     }
 
-                    _ = Append($" {Port.CmdArguments.AddGrp}NWINTER.GRP {Port.CmdArguments.MainCon}NWINTER.CON");
+                    _ = Append($" {Port.CmdArguments.AddGrp}NWINTER.GRP");
+                    if (!HasMainConOption)
+                    {
+                        _ = Append($" {Port.CmdArguments.MainCon}NWINTER.CON");
+                    }
                 }
                 //CARIBBEAN
                 else if (addon.DependentAddons.ContainsKey(nameof(DukeAddonEnum.DukeVaca)))
@@ -82,7 +86,7 @@ public class EDuke32CmdParametersBuilder : CmdParametersBuilder
 
                     _ = Append($" {Port.CmdArguments.AddGrp}VACATION.GRP");
 
-                    if (addonPath is not null && File.Exists(Path.Combine(addonPath, "VACATION.CON")))
+                    if (!HasMainConOption && addonPath is not null && File.Exists(Path.Combine(addonPath, "VACATION.CON")))
                     {
                         _ = Append($" {Port.CmdArguments.MainCon}VACATION.CON");
                     }

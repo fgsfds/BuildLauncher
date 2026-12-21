@@ -413,19 +413,23 @@ public sealed class SerializerTests
     }
 
     /// <summary>
-    ///     Tests that an addon JSON with INI options is correctly deserialized.
+    ///     Tests that addon JSON supports INI and CON options.
     /// </summary>
-    [Fact]
-    public void DeserializeAddonWithIniOptions()
+    /// <param name="parameterType">The option parameter type to deserialize.</param>
+    [Theory]
+    [InlineData(OptionalParameterTypeEnum.INI)]
+    [InlineData(OptionalParameterTypeEnum.CON)]
+    public void DeserializeAddonWithScriptOptions(OptionalParameterTypeEnum parameterType)
     {
-        var result = JsonSerializer.Deserialize(IniOptionsJson, AddonManifestJsonContext.Default.AddonManifestJsonModel!);
+        var json = IniOptionsJson.Replace("INI", parameterType.ToString(), StringComparison.Ordinal);
+        var result = JsonSerializer.Deserialize(json, AddonManifestJsonContext.Default.AddonManifestJsonModel!);
 
         Assert.NotNull(result);
         Assert.NotNull(result.Options);
         var option = Assert.Single(result.Options);
         Assert.Equal("widescreen", option.OptionName);
         Assert.NotNull(option.Parameters);
-        Assert.Equal(OptionalParameterTypeEnum.INI, Assert.Single(option.Parameters.Values));
+        Assert.Equal(parameterType, Assert.Single(option.Parameters.Values));
     }
 
     /// <summary>

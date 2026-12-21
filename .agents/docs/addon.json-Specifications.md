@@ -2,7 +2,7 @@
 
 This page documents the manifest accepted by BuildLauncher, including the differences between JSON parsing and actual addon loading/launching. It extends the [original addon descriptor](https://lerppu.net/db64/#Addon-Descriptor-Specification-v1-0).
 
-**Documentation revision 1.0l.** Reviewed against BuildLauncher `master` at commit `68300f5a3b1d5bea5ef2e2ef1fe1c05a9393e16e` on 2026-11-12. The top-level `version` identifies the addon release. The manifest has no schema-version field.
+**Documentation revision 1.0i.** Originally reviewed against BuildLauncher `master` at commit `68300f5a3b1d5bea5ef2e2ef1fe1c05a9393e16e` on 2026-11-12. The CON option documentation includes subsequent implementation changes. The top-level `version` identifies the addon release. The manifest has no schema-version field.
 
 ## JSON rules
 
@@ -193,7 +193,7 @@ A non-null `executables` property in the first inspected manifest triggers ZIP e
 | `name` | string | Option name shown in the UI and used as its settings key. Defaults to empty when omitted; converted packages should supply a nonempty unique name. |
 | `parameters` | object | File path -> parameter type. Optional in the model; supply it for an option that does something. |
 
-Supported parameter types are `DEF` and `INI`, case-insensitively. `DEF` appends the port's additional-DEF switch. `INI` appends `-ini` and is supported only for Blood. An INI option on another game is rejected during argument construction. Options are retained for campaigns/maps and discarded for autoload mods.
+Supported parameter types are `DEF`, `INI` and `CON`, case-insensitively. `DEF` appends the port's additional-DEF switch. `INI` appends `-ini` and is supported only for Blood. `CON` replaces the main CON for Duke-style campaigns on ports with a main CON switch, including EDuke32 and Raze. If several enabled options specify a CON, the last one takes precedence. Existing CON modules are preserved. Unsupported INI or CON options are rejected during argument construction. Options are retained for campaigns/maps and discarded for autoload mods.
 
 Option names must be unique; the factory inserts them into a dictionary. Likewise, each dependency/incompatibility list must have unique IDs, ignoring case. Duplicate names/IDs can parse successfully and then fail during addon creation.
 
@@ -340,26 +340,21 @@ The complete examples illustrate manifest structure. Use the authoring and packa
 
 ## Changelog
 
-**1.0l (2026-11-12)** – Documented the shared authoring validator and CLI included in BuildLauncher commit `68300f5`.
+**1.0i** - Added `release_date` and `validate-addon` tokens
 
-**1.0k (2026-11-12)** – Updated the current-checkout authoring instructions and identified the backup checkout that contains the optional CLI.
-
-**1.0j (2026-10-04)** - Added the shared developer/CLI authoring validation and its distinction from the unchanged parser contract. Moved maintained repository documentation to `.agents/docs/`.
-
-**1.0i (2026-10-04)** - Reconciled documentation with the current code: required fields and case rules; game/feature/port enums; string-only, unenforced CRC metadata; `release_date`; `options`; nested executables and legacy mapping; package layout; separation of parser support and runtime limitations; complete examples.
-
-**1.0a** - Added `type`, `ports`, `RFF`, `SND`, `INI` tokens
-
-**1.0b** - Added `features` token, extended `game` with different versions, removed `ports`
-
-**1.0c** - Made all tokens lowercase
-
-**1.0d** - Additional games and features, proposed changes
-
-**1.0e** - Updated to the specs currently used by the BuildLauncher
-
-**1.0f** - Replaced `-` with `_` in game versions enums
+**1.0h** - Renamed shadowwarrior -> wang, exhumed -> slave, added SndInfo feature
 
 **1.0g** - Added `executables` token
 
-**1.0h** - Renamed shadowwarrior -> wang, exhumed -> slave, added SndInfo feature
+**1.0f** - Replaced `-` with `_` in game versions enums
+
+**1.0e** - Updated to the specs currently used by the BuildLauncher
+
+**1.0d** - Additional games and features, proposed changes
+
+**1.0c** - Made all tokens lowercase
+
+**1.0b** - Added `features` token, extended `game` with different versions, removed `ports`
+
+**1.0a** - Added `type`, `ports`, `RFF`, `SND`, `INI` tokens
+

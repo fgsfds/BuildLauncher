@@ -26,7 +26,8 @@ internal static class CampaignTestFactory
         IEnumerable<string>? additionalCons = null,
         string? mainDef = null,
         IEnumerable<string>? additionalDefs = null,
-        Dictionary<OSEnum, Dictionary<PortEnum, string>>? executables = null)
+        Dictionary<OSEnum, Dictionary<PortEnum, string>>? executables = null,
+        Dictionary<string, Dictionary<string, OptionalParameterTypeEnum>>? options = null)
     {
         return new DukeCampaign
         {
@@ -50,7 +51,7 @@ internal static class CampaignTestFactory
             RTS = null,
             StartMap = null,
             Executables = executables,
-            Options = null
+            Options = options
         };
     }
 

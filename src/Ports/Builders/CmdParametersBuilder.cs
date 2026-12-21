@@ -33,6 +33,11 @@ public class CmdParametersBuilder
     protected BasePort Port { get; }
 
     /// <summary>
+    ///     Whether an enabled option replaces the campaign's main CON file.
+    /// </summary>
+    protected bool HasMainConOption { get; private set; }
+
+    /// <summary>
     ///     Initializes a new instance of the <see cref="CmdParametersBuilder" /> class.
     /// </summary>
     public CmdParametersBuilder(BaseGame game, BaseAddon addon, BasePort port)
@@ -72,6 +77,8 @@ public class CmdParametersBuilder
             return this;
         }
 
+        string? mainCon = null;
+
         foreach (var optionName in enabledOptions)
         {
             if (!Addon.Options.TryGetValue(optionName, out var options))
@@ -89,11 +96,20 @@ public class CmdParametersBuilder
                 {
                     AppendBloodIniOption(option.Key);
                 }
+                else if (option.Value is OptionalParameterTypeEnum.CON && Addon is DukeCampaign && Port.CmdArguments.MainCon is not null)
+                {
+                    mainCon = option.Key;
+                }
                 else
                 {
-                    throw new NotSupportedException($"Option '{option.Key}' has unsupported type '{option.Value}' for non-Blood games.");
+                    throw new NotSupportedException($"Option '{option.Key}' has unsupported type '{option.Value}' for this game or port.");
                 }
             }
+        }
+
+        if (mainCon is not null)
+        {
+            _ = Append($@" {Port.CmdArguments.MainCon}""{mainCon}""");
         }
 
         return this;
@@ -202,7 +218,7 @@ public class CmdParametersBuilder
     /// </param>
     protected CmdParametersBuilder AppendConsArgs(DukeCampaign campaign)
     {
-        if (Port.CmdArguments.MainCon is not null)
+        if (!HasMainConOption && Port.CmdArguments.MainCon is not null)
         {
             if (campaign.MainCon is not null)
             {
@@ -352,8 +368,13 @@ public class CmdParametersBuilder
     /// <param name="addon">
     ///     Addon the arguments are being built for.
     /// </param>
-    public CmdParametersBuilder AppendGameArgs(BaseGame game, BaseAddon addon)
+    /// <param name="enabledOptions">The enabled campaign options.</param>
+    public CmdParametersBuilder AppendGameArgs(BaseGame game, BaseAddon addon, IReadOnlyList<string>? enabledOptions = null)
     {
+        HasMainConOption = enabledOptions?.Any(name =>
+            addon.Options?.TryGetValue(name, out var parameters) is true &&
+            parameters.ContainsValue(OptionalParameterTypeEnum.CON)) is true;
+
         return game switch
         {
             DukeGame dGame => AppendDukeArgs(dGame, addon),
@@ -409,7 +430,7 @@ public class CmdParametersBuilder
 
         _ = Append($" -nam {Port.CmdArguments.MainGrp}NAM.GRP");
 
-        if (addon.MainCon is null)
+        if (!HasMainConOption && addon.MainCon is null)
         {
             _ = Append($" {Port.CmdArguments.MainCon}GAME.CON");
         }
@@ -440,9 +461,13 @@ public class CmdParametersBuilder
         {
             const string PlatoonArchive = "PLATOONL.DAT";
             var grp = Port is Raze ? $@"""{Path.GetFullPath(Path.Combine(game.GameInstallFolder!, PlatoonArchive))}""" : PlatoonArchive;
-            _ = Append($" {Port.CmdArguments.AddGrp}{grp} {Port.CmdArguments.MainCon}PLATOONL.DEF");
+            _ = Append($" {Port.CmdArguments.AddGrp}{grp}");
+            if (!HasMainConOption)
+            {
+                _ = Append($" {Port.CmdArguments.MainCon}PLATOONL.DEF");
+            }
         }
-        else if (addon.MainCon is null)
+        else if (!HasMainConOption && addon.MainCon is null)
         {
             _ = Append($" {Port.CmdArguments.MainCon}GAME.CON");
         }
