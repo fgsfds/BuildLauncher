@@ -5,6 +5,9 @@ using Core.All;
 using Core.All.Enums;
 using Core.All.Enums.Versions;
 using Core.Client.Helpers;
+using Ports.Builders;
+using Ports.Ports;
+using Ports.Ports.EDuke32;
 
 namespace Tests.Unit;
 
@@ -18,6 +21,20 @@ public sealed class AutoloadModsValidatorTests
     private static readonly GameInfo BloodGame = new(GameEnum.Blood);
     private static readonly GameInfo RedneckGame = new(GameEnum.Redneck);
     private static readonly GameInfo RidesAgainGame = new(GameEnum.RidesAgain);
+
+    /// <summary>Only ports supporting SndInfo receive the enabled Blood sound archive.</summary>
+    [Fact]
+    public void ValidateAutoloadMod_BloodSounds_LoadsWithRaze()
+    {
+        var mod = CreateMod("blood-hq-sounds", "1.3", BloodGame, requiredFeatures: [FeatureEnum.SndInfo]);
+        var campaign = CreateCampaign("Blood", null, BloodGame);
+        var game = new Games.Games.BloodGame { GameInstallFolder = Path.GetTempPath() };
+        var raze = new CmdParametersBuilder(game, campaign, new Raze());
+        var nblood = new CmdParametersBuilder(game, campaign, new NBlood());
+
+        Assert.Contains("blood-hq-sounds.zip", raze.AppendAutoloadModsArgs([mod]).ToString());
+        Assert.Empty(nblood.AppendAutoloadModsArgs([mod]).ToString());
+    }
 
     private static AutoloadMod CreateMod(
         string id,

@@ -151,7 +151,12 @@ public sealed class AddonDropHelper : IAddonDropHelper
         File.Copy(pathToFile, newPathToFile, true);
 
         var provider = _installedAddonsProvider.Get(game);
-        await provider.AddAddonAsync(newPathToFile).ConfigureAwait(false);
+        if (!await provider.AddAddonAsync(newPathToFile).ConfigureAwait(false))
+        {
+            _notifier.Show($"Could not load {newPathToFile}. Check the addon manifest.", NotificationSeverity.Error);
+
+            return null;
+        }
 
         return addon;
     }

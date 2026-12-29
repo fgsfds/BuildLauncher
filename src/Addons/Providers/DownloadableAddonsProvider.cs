@@ -282,7 +282,12 @@ public sealed class DownloadableAddonsProvider
                 return new(ResultEnum.HashError, string.Empty);
             }
 
-            await _installedAddonsProvider.AddAddonAsync(pathToFile).ConfigureAwait(false);
+            if (!await _installedAddonsProvider.AddAddonAsync(pathToFile).ConfigureAwait(false))
+            {
+                _logger.LogError("No installable addon found in {Path}.", pathToFile);
+
+                return new(ResultEnum.Error, $"Downloaded {addon.Title} but could not load it. Check the addon manifest in {file}.");
+            }
 
             if (!ClientProperties.IsDeveloperMode)
             {

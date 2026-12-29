@@ -30,7 +30,7 @@ public sealed class MetadataProvider : IDisposable
     private readonly SemaphoreSlim _initSemaphore = new(1, 1);
 
     private readonly Dictionary<AddonFilePathWrapper, ParsedAddonFile> _updatesCache = [];
-    private Dictionary<AddonId, AddonManifestJsonModel>? _metaDict;
+    private volatile Dictionary<AddonId, AddonManifestJsonModel>? _metaDict;
 
     /// <summary>
     ///     Initializes a new instance of the <see cref="MetadataProvider" /> class.
@@ -124,9 +124,12 @@ public sealed class MetadataProvider : IDisposable
     /// </param>
     public bool IsMetadataUpdateAvailable(in AddonId addonId, AddonFilePathWrapper fileInfo)
     {
-        if (_updatesCache.TryGetValue(fileInfo, out _))
+        lock (_updatesCache)
         {
-            return true;
+            if (_updatesCache.ContainsKey(fileInfo))
+            {
+                return true;
+            }
         }
 
         if (_metaDict is null || !_metaDict.TryGetValue(addonId, out var actualVersion))
@@ -158,16 +161,14 @@ public sealed class MetadataProvider : IDisposable
             PreviewHash = null
         };
 
-        if (!_updatesCache.TryAdd(newManifest.FileInfo, newManifest))
+        lock (_updatesCache)
         {
-            _updatesCache[newManifest.FileInfo] = newManifest;
-        }
+            _updatesCache[fileInfo] = newManifest;
 
-        if (_updatesCache.Count > MaxUpdatesCacheSize)
-        {
-            var oldestKey = _updatesCache.Keys.First();
-
-            _ = _updatesCache.Remove(oldestKey);
+            if (_updatesCache.Count > MaxUpdatesCacheSize)
+            {
+                _ = _updatesCache.Remove(_updatesCache.Keys.First());
+            }
         }
 
         return true;
@@ -192,9 +193,14 @@ public sealed class MetadataProvider : IDisposable
     {
         try
         {
-            if (!_updatesCache.TryGetValue(fileInfo, out var update))
+            ParsedAddonFile? update;
+
+            lock (_updatesCache)
             {
-                return new(ResultEnum.Error, false, string.Empty);
+                if (!_updatesCache.TryGetValue(fileInfo, out update))
+                {
+                    return new(ResultEnum.Error, false, string.Empty);
+                }
             }
 
             if (fileInfo.IsZip)
@@ -220,7 +226,10 @@ public sealed class MetadataProvider : IDisposable
 
                 File.Move(tempPath, fileInfo.PathToFile, overwrite: true);
 
-                _updatesCache.Remove(fileInfo);
+                lock (_updatesCache)
+                {
+                    _ = _updatesCache.Remove(fileInfo);
+                }
 
                 MetadataUpdatedEvent?.Invoke(this, update);
             }

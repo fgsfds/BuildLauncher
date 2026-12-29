@@ -1,13 +1,17 @@
+using System.IO.Compression;
 using System.Reflection;
+using System.Text.Json;
 using Addons.Addons;
 using Addons.Providers;
 using Core.All;
 using Core.All.Enums;
 using Core.All.Enums.Addons;
 using Core.All.Serializable.Addon;
+using Core.Client.Cache;
 using Core.Client.Helpers;
 using Core.Client.Interfaces;
 using Games.Games;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Tests.Unit.Helpers;
 
@@ -1324,6 +1328,215 @@ public sealed class InstalledAddonsProviderTests : IDisposable
         }
     }
 
+    /// <summary>Creates a game whose addon folders are isolated from other scans.</summary>
+    /// <param name="root">Temporary game folder.</param>
+    /// <returns>A game using Duke addon parsing.</returns>
+    private static BaseGame CreateScanGame(DirectoryInfo root)
+    {
+        var game = new Mock<BaseGame>();
+        game.SetupGet(x => x.GameEnum).Returns(GameEnum.Duke3D);
+        game.SetupGet(x => x.ShortName).Returns(root.FullName);
+
+        return game.Object;
+    }
+
+    /// <summary>Writes one or more manifests in archive order.</summary>
+    /// <param name="path">Destination ZIP path.</param>
+    /// <param name="manifests">Manifests to include.</param>
+    private static void WriteArchive(string path, params AddonManifestJsonModel[] manifests)
+    {
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+
+        for (var index = 0; index < manifests.Length; index++)
+        {
+            var name = manifests.Length == 1 ? "addon.json" : $"addon{index + 1}.json";
+            using var stream = archive.CreateEntry(name).Open();
+            JsonSerializer.Serialize(stream, manifests[index], AddonManifestJsonContext.Default.AddonManifestJsonModel);
+        }
+    }
+
+    /// <summary>Factory errors in one archive must not discard other maps or mods.</summary>
+    /// <param name="type">Category under test.</param>
+    /// <returns>The asynchronous scan.</returns>
+    [Theory]
+    [InlineData(AddonTypeEnum.Map)]
+    [InlineData(AddonTypeEnum.Mod)]
+    public async Task CreateCacheAsync_DuplicateDependencyInArchive_KeepsValidSibling(AddonTypeEnum type)
+    {
+        var root = Directory.CreateTempSubdirectory();
+
+        try
+        {
+            var game = CreateScanGame(root);
+            using var provider = ObjectCreationHelper.CreateInstalledAddonsProvider(game, _configMock.Object);
+            var folder = Directory.CreateDirectory(type == AddonTypeEnum.Map ? game.MapsFolderPath : game.ModsFolderPath);
+            var good = ParsedAddonFileHelper.CreateParsedAddonFile("good", "Valid", "1.0", type).Manifest!;
+            var bad = good with
+            {
+                Id = "bad",
+                Dependencies = new() { Addons = [new() { Id = "duplicate" }, new() { Id = "DUPLICATE" }] }
+            };
+            WriteArchive(Path.Combine(folder.FullName, "bad.zip"), bad);
+            WriteArchive(Path.Combine(folder.FullName, "good.zip"), good);
+
+            await provider.CreateCacheAsync(true, type);
+
+            Assert.Equal("good", Assert.Single(provider.GetInstalledAddonsByType(type)).AddonId.Id);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    /// <summary>Publishes toggles, additions and metadata that arrived while a scan was parsing its second mod.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact]
+    public async Task CreateCacheAsync_ChangesDuringScan_PreservesLiveStateAndMetadata()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        var timeout = TimeSpan.FromSeconds(10);
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+
+        try
+        {
+            var game = CreateScanGame(root);
+            var first = ParsedAddonFileHelper.CreateParsedModFile("first", "First", "1.0");
+            var second = ParsedAddonFileHelper.CreateParsedModFile("second", "Second", "1.0");
+            var api = new Mock<IApiInterface>();
+            api.Setup(x => x.GetMetadataAsync()).ReturnsAsync([first.Manifest! with { Title = "Updated" }]);
+            using var metadata = new MetadataProvider(api.Object, NullLogger<MetadataProvider>.Instance);
+            using var factory = new InstalledAddonsProviderFactory(_configMock.Object, Mock.Of<ICacheAdder<Stream>>(),
+                new OriginalCampaignsProvider(_configMock.Object), metadata, NullLoggerFactory.Instance);
+            var provider = factory.Get(game);
+            provider.AddAddon(first);
+            _ = Directory.CreateDirectory(game.ModsFolderPath);
+            WriteArchive(Path.Combine(game.ModsFolderPath, "mods.zip"), first.Manifest!, second.Manifest!);
+
+            var reads = 0;
+            _configMock.SetupGet(x => x.DisabledAutoloadMods).Returns(() =>
+            {
+                if (Interlocked.Increment(ref reads) == 2)
+                {
+                    paused.SetResult();
+                    resume.Wait(TestContext.Current.CancellationToken);
+                }
+
+                return _disabledMods;
+            });
+
+            var scan = Task.Run(() => provider.CreateCacheAsync(true, AddonTypeEnum.Mod), TestContext.Current.CancellationToken);
+
+            try
+            {
+                await paused.Task.WaitAsync(timeout, TestContext.Current.CancellationToken);
+                provider.DisableAddon(first.Manifest!.AddonId);
+                provider.AddAddon(ParsedAddonFileHelper.CreateParsedModFile("third", "Third", "1.0"));
+                Assert.True(await metadata.InitializeAsync());
+            }
+            finally
+            {
+                resume.Set();
+                await scan.WaitAsync(timeout, TestContext.Current.CancellationToken);
+            }
+
+            var mods = provider.GetInstalledAddonsByType(AddonTypeEnum.Mod);
+            var refreshed = Assert.IsType<AutoloadMod>(mods.Single(x => x.AddonId.Id == "first"));
+            Assert.False(refreshed.IsEnabled);
+            Assert.True(refreshed.IsMetadataUpdateAvailable);
+            Assert.Contains(mods, static x => x.AddonId.Id == "second");
+            Assert.Contains(mods, static x => x.AddonId.Id == "third");
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    /// <summary>Denied directory listing must not hide sibling campaigns or nested GRP metadata.</summary>
+    /// <returns>The asynchronous scan.</returns>
+    [Fact]
+    public async Task CreateCacheAsync_InaccessibleCampaignFolder_PreservesOtherCampaigns()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Directory.CreateDirectory(Path.Combine(_game.CampaignsFolderPath, Guid.NewGuid().ToString("N")));
+        var blocked = Directory.CreateDirectory(Path.Combine(_game.CampaignsFolderPath, Guid.NewGuid().ToString("N")));
+        var original = blocked.GetAccessControl();
+
+        try
+        {
+            var id = root.Name;
+            File.WriteAllText(Path.Combine(root.FullName, "addon.json"), $$"""
+                {"id":"{{id}}","type":"TC","game":{"name":"Duke3D"},"title":"Valid","version":"1.0"}
+                """);
+            var nested = root.CreateSubdirectory("nested");
+            File.WriteAllBytes(Path.Combine(nested.FullName, "test.grp"), [1]);
+            File.WriteAllText(Path.Combine(nested.FullName, "test.grpinfo"), $"grpinfo\n{{\nname \"{id}grp\"\nsize 1\n}}");
+
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            var acl = blocked.GetAccessControl();
+            acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(identity.User!,
+                System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny));
+            blocked.SetAccessControl(acl);
+            _ = Assert.Throws<UnauthorizedAccessException>(() => blocked.GetFiles());
+
+            await _installedAddonsProvider.CreateCacheAsync(true, AddonTypeEnum.TC);
+
+            var campaigns = _installedAddonsProvider.GetInstalledAddonsByType(AddonTypeEnum.TC);
+            Assert.Contains(campaigns, campaign => campaign.AddonId.Id == id);
+            Assert.Contains(campaigns, campaign => campaign.AddonId.Id == id + "grp");
+        }
+        finally
+        {
+            blocked.SetAccessControl(original);
+            blocked.Delete();
+            root.Delete(true);
+        }
+    }
+
+    /// <summary>One malformed file must not prevent publishing other campaigns.</summary>
+    /// <param name="badFile">The invalid campaign metadata file.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory]
+    [InlineData("addon-broken.json")]
+    [InlineData("broken.grpinfo")]
+    public async Task CreateCacheAsync_MalformedCampaign_LoadsValidCampaigns(string badFile)
+    {
+        var id = $"valid-{Guid.NewGuid():N}";
+        var folder = Directory.CreateDirectory(Path.Combine(_game.CampaignsFolderPath, id));
+
+        try
+        {
+            var badPath = Path.Combine(folder.FullName, badFile);
+            File.WriteAllText(badPath, badFile.EndsWith(".json", StringComparison.Ordinal) ? "{" : "grpinfo\n{\nsize invalid\n}");
+            File.WriteAllBytes(Path.Combine(folder.FullName, "broken.grp"), [1]);
+            File.WriteAllText(Path.Combine(folder.FullName, "addon.json"), $$"""
+                {
+                    "id": "{{id}}",
+                    "type": "TC",
+                    "game": { "name": "Duke3D" },
+                    "title": "Valid campaign",
+                    "version": "1.0"
+                }
+                """);
+
+            await _installedAddonsProvider.CreateCacheAsync(true, AddonTypeEnum.TC);
+
+            var campaigns = _installedAddonsProvider.GetInstalledAddonsByType(AddonTypeEnum.TC);
+            Assert.Contains(campaigns, campaign => campaign.AddonId.Id == id);
+            Assert.True(File.Exists(badPath));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task CreateCacheAsync_WithLocalFiles_FiresAddonsChangedEvent()
     {
@@ -1368,17 +1581,69 @@ public sealed class InstalledAddonsProviderTests : IDisposable
         }
     }
 
-    /// <summary>
-    ///     Tests that <see cref="InstalledAddonsProvider.GetInstalledAddonsByType" /> returns only
-    ///     official campaigns when the cache update semaphore is held (the
-    ///     <c>
-    ///         Wait(1)
-    ///     </c>
-    ///     fallback),
-    ///     and returns the full list once the semaphore is released.
-    /// </summary>
+    /// <summary>Publishes unpacked GRP campaigns immediately after download.</summary>
+    /// <returns>The asynchronous test.</returns>
     [Fact]
-    public async Task GetInstalledCampaigns_SemaphoreHeldByUpdate_ReturnsOnlyOfficial()
+    public async Task AddAddonAsync_GrpInfoArchive_ShowsCampaignWithoutRefresh()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(folder.FullName, "campaign.zip");
+
+        try
+        {
+            using (var archive = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using (var group = archive.CreateEntry("test.grp").Open())
+                {
+                    group.WriteByte(1);
+                }
+
+                using var writer = new StreamWriter(archive.CreateEntry("addons.grpinfo").Open());
+                writer.WriteLine("""
+                    grpinfo
+                    {
+                        name "Downloaded Campaign"
+                        size 1
+                    }
+                    """);
+            }
+
+            Assert.True(await _installedAddonsProvider.AddAddonAsync(path));
+            var campaigns = _installedAddonsProvider.GetInstalledAddonsByType(AddonTypeEnum.TC);
+            Assert.Contains(campaigns, static addon => addon.Title == "Downloaded Campaign");
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    /// <summary>Rejects a downloaded ZIP without an addon manifest.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact]
+    public async Task AddAddonAsync_EmptyArchive_ReportsFailure()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.zip");
+
+        try
+        {
+            using (var archive = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                _ = archive.CreateEntry("readme.txt");
+            }
+
+            Assert.False(await _installedAddonsProvider.AddAddonAsync(path));
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Reads the last complete campaigns list during a cache update.</summary>
+    [Fact]
+    public async Task GetInstalledCampaigns_SemaphoreHeld_PreservesInstalledAddons()
     {
         var parsed = ParsedAddonFileHelper.CreateParsedAddonFile("held-camp", "Held Camp", "1.0", AddonTypeEnum.TC);
         _installedAddonsProvider.AddAddon(parsed);
@@ -1391,7 +1656,7 @@ public sealed class InstalledAddonsProviderTests : IDisposable
         try
         {
             var during = _installedAddonsProvider.GetInstalledAddonsByType(AddonTypeEnum.TC);
-            Assert.DoesNotContain(during, c => c.AddonId.Id == "held-camp");
+            Assert.Contains(during, c => c.AddonId.Id == "held-camp");
         }
         finally
         {
@@ -1455,12 +1720,9 @@ public sealed class InstalledAddonsProviderTests : IDisposable
         Assert.False(fired);
     }
 
-    /// <summary>
-    ///     Tests that <see cref="InstalledAddonsProvider.GetInstalledAddonsByType" /> for maps
-    ///     returns an empty list when the cache update semaphore is held.
-    /// </summary>
+    /// <summary>Reads the last complete maps list during a cache update.</summary>
     [Fact]
-    public async Task GetInstalledMaps_SemaphoreHeldByUpdate_ReturnsEmptyList()
+    public async Task GetInstalledMaps_SemaphoreHeld_PreservesInstalledAddons()
     {
         var parsed = ParsedAddonFileHelper.CreateParsedAddonFile("held-map", "Held Map", "1.0", AddonTypeEnum.Map);
         _installedAddonsProvider.AddAddon(parsed);
@@ -1473,7 +1735,7 @@ public sealed class InstalledAddonsProviderTests : IDisposable
         try
         {
             var during = _installedAddonsProvider.GetInstalledAddonsByType(AddonTypeEnum.Map);
-            Assert.Empty(during);
+            Assert.Equal(before, during);
         }
         finally
         {
@@ -1496,12 +1758,9 @@ public sealed class InstalledAddonsProviderTests : IDisposable
         Assert.Null(ex);
     }
 
-    /// <summary>
-    ///     Tests that <see cref="InstalledAddonsProvider.GetInstalledAddonsByType" /> for mods
-    ///     returns an empty list when the cache update semaphore is held.
-    /// </summary>
+    /// <summary>Reads the last complete mods list during a cache update.</summary>
     [Fact]
-    public async Task GetInstalledMods_SemaphoreHeld_ReturnsEmpty()
+    public async Task GetInstalledMods_SemaphoreHeld_PreservesInstalledAddons()
     {
         var parsed = ParsedAddonFileHelper.CreateParsedModFile("held-mod", "Held Mod", "1.0");
         _installedAddonsProvider.AddAddon(parsed);
@@ -1514,7 +1773,7 @@ public sealed class InstalledAddonsProviderTests : IDisposable
         try
         {
             var during = _installedAddonsProvider.GetInstalledAddonsByType(AddonTypeEnum.Mod);
-            Assert.Empty(during);
+            Assert.Equal(before, during);
         }
         finally
         {

@@ -130,65 +130,34 @@ public sealed class InstalledAddonsProvider : IDisposable
     /// </returns>
     public async Task CreateCacheAsync(bool createNew, AddonTypeEnum addonType)
     {
+        await _cacheUpdateSemaphore.WaitAsync().ConfigureAwait(false);
+
         try
         {
-            await _cacheUpdateSemaphore.WaitAsync().ConfigureAwait(false);
-
             var cache = GetCacheByAddonType(addonType);
+            var previous = Snapshot(cache);
 
             if (createNew)
             {
-                cache.Clear();
                 _game.InvalidateAddonsCache();
             }
 
-            switch (addonType)
+            if (createNew || previous.Length == 0)
             {
-                case AddonTypeEnum.TC when cache.Count == 0:
-                    _campaignsCache.Clear();
-                    await ScanCampaignsFolderAsync().ConfigureAwait(false);
+                var metadataReady = _metadataProvider.IsInitialized;
+                var scanned = await ScanFolderAsync(addonType).ConfigureAwait(false);
+                PublishScan(cache, previous, scanned);
 
-                    break;
-                case AddonTypeEnum.Map when cache.Count == 0:
-                    _mapsCache.Clear();
-                    await ScanMapsFolderAsync().ConfigureAwait(false);
-
-                    break;
-                case AddonTypeEnum.Mod when cache.Count == 0:
-                    _modsCache.Clear();
-                    await ScanModsFolderAsync().ConfigureAwait(false);
-
-                    break;
-                case AddonTypeEnum.Official:
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(addonType), addonType, $"Unsupported addon type: {addonType}.");
-            }
-
-            if (addonType is AddonTypeEnum.Mod)
-            {
-                foreach (var mod in _modsCache)
+                // Initialization may have inspected the old list while the new one was being built.
+                if (!metadataReady && _metadataProvider.IsInitialized)
                 {
-                    if (mod is not AutoloadMod autoloadMod)
-                    {
-                        _logger.LogError($"=== Error while enabling/disabling addon {mod.AddonId.Id}");
-
-                        continue;
-                    }
-
-                    if (autoloadMod.IsEnabled)
-                    {
-                        _addonActivator.EnableAddon(mod.AddonId, _modsCache);
-                    }
-                    else if (!autoloadMod.IsEnabled)
-                    {
-                        _addonActivator.DisableAddon(mod.AddonId, _modsCache);
-                    }
+                    RefreshMetadata(scanned);
                 }
             }
         }
         catch (Exception ex)
         {
-            _logger.LogCritical(ex, "=== Error while creating installed addons cache ===");
+            _logger.LogCritical(ex, "Error creating the installed {AddonType} cache.", addonType);
         }
         finally
         {
@@ -198,129 +167,116 @@ public sealed class InstalledAddonsProvider : IDisposable
         AddonsChangedEvent?.Invoke(_game.GameEnum, addonType);
     }
 
-    private async Task ScanCampaignsFolderAsync()
+    /// <summary>Reads each candidate independently so one broken package cannot abort a refresh.</summary>
+    /// <param name="type">The addon category to scan.</param>
+    /// <returns>Successfully parsed addons belonging to this category.</returns>
+    private async Task<List<BaseAddon>> ScanFolderAsync(AddonTypeEnum type)
     {
-        var campaignsPath = _game.CampaignsFolderPath;
+        var scanned = new List<BaseAddon>();
 
-        Ensure.DirectoryExists(campaignsPath);
-
-        var files = new List<string>();
-        files.AddRange(Directory.GetFiles(campaignsPath, "*.zip"));
-
-        var dirs = Directory.GetDirectories(campaignsPath, "*", SearchOption.TopDirectoryOnly);
-
-        foreach (var dir in dirs)
+        foreach (var file in GetScanFiles(type))
         {
-            var addonJsons = Directory.GetFiles(dir, "addon*.json");
-
-            if (addonJsons.Length > 0)
+            try
             {
-                files.AddRange(addonJsons);
-            }
-        }
-
-        foreach (var file in files)
-        {
-            var addons = await GetAddonFromFileAsync(file).ConfigureAwait(false);
-
-            if (addons is null)
-            {
-                continue;
-            }
-
-            foreach (var addon in addons)
-            {
-                if (addon.Type is not AddonTypeEnum.TC)
+                if (file.EndsWith(".grpinfo", StringComparison.OrdinalIgnoreCase))
                 {
-                    _logger.LogError($"File {addon.FileInfo?.FileName} of type {addon.Type} is in the Campaigns folder");
+                    if (GrpInfoProvider.TryGetAddonsFromGrpInfo(file, out var campaigns))
+                    {
+                        scanned.AddRange(campaigns);
+                    }
 
                     continue;
                 }
 
-                _campaignsCache.Add(addon);
+                var addons = await GetAddonFromFileAsync(file).ConfigureAwait(false);
+
+                if (addons is null)
+                {
+                    continue;
+                }
+
+                foreach (var addon in addons)
+                {
+                    if (addon.Type == type)
+                    {
+                        scanned.Add(addon);
+                    }
+                    else
+                    {
+                        _logger.LogError("Skipping {ActualType} file {Path} in the {ExpectedType} folder.", addon.Type, file, type);
+                    }
+                }
             }
-        }
-
-        var grpInfos = Directory.GetFiles(campaignsPath, "*.grpinfo", SearchOption.AllDirectories);
-
-        foreach (var grpInfo in grpInfos)
-        {
-            if (GrpInfoProvider.TryGetAddonsFromGrpInfo(grpInfo, out var grpInfoAddons))
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
             {
-                _campaignsCache.AddRange(grpInfoAddons);
+                _logger.LogError(ex, "Skipping unreadable {AddonType} file {Path}.", type, file);
             }
         }
+
+        return scanned;
     }
 
-    private async Task ScanMapsFolderAsync()
+    /// <summary>Collects paths before extraction can change the contents of the folders.</summary>
+    /// <param name="type">The addon category to scan.</param>
+    /// <returns>Archives, loose maps, campaign manifests and GRP metadata as applicable.</returns>
+    private List<string> GetScanFiles(AddonTypeEnum type)
     {
-        var mapsPath = _game.MapsFolderPath;
-
-        if (!Directory.Exists(mapsPath))
+        var root = type switch
         {
-            return;
+            AddonTypeEnum.TC => _game.CampaignsFolderPath,
+            AddonTypeEnum.Map => _game.MapsFolderPath,
+            AddonTypeEnum.Mod => _game.ModsFolderPath,
+            _ => throw new NotSupportedException($"Unsupported addon type: {type}.")
+        };
+
+        if (type is AddonTypeEnum.TC)
+        {
+            Ensure.DirectoryExists(root);
+        }
+        else if (!Directory.Exists(root))
+        {
+            return [];
         }
 
-        var files = Directory.GetFiles(mapsPath)
-                             .Where(static x => x.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-                                                x.EndsWith(".map", StringComparison.OrdinalIgnoreCase)
-                                  );
+        var files = Directory.GetFiles(root).Where(path =>
+            path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+            (type is AddonTypeEnum.Map && path.EndsWith(".map", StringComparison.OrdinalIgnoreCase))).ToList();
 
-        foreach (var file in files)
+        if (type is not AddonTypeEnum.TC)
         {
-            var addons = await GetAddonFromFileAsync(file).ConfigureAwait(false);
+            return files;
+        }
 
-            if (addons is null)
-            {
-                continue;
-            }
+        var folders = new Stack<(DirectoryInfo Directory, int Depth)>();
+        folders.Push((new DirectoryInfo(root), 0));
 
-            foreach (var addon in addons)
+        while (folders.TryPop(out var folder))
+        {
+            try
             {
-                if (addon.Type is not AddonTypeEnum.Map)
+                if (folder.Depth == 1)
                 {
-                    _logger.LogError($"File {addon.FileInfo?.FileName} of type {addon.Type} is in the Maps folder");
-
-                    continue;
+                    files.AddRange(Directory.GetFiles(folder.Directory.FullName, "addon*.json"));
                 }
 
-                _mapsCache.Add(addon);
-            }
-        }
-    }
+                files.AddRange(Directory.GetFiles(folder.Directory.FullName, "*.grpinfo"));
 
-    private async Task ScanModsFolderAsync()
-    {
-        var modsPath = _game.ModsFolderPath;
-
-        if (!Directory.Exists(modsPath))
-        {
-            return;
-        }
-
-        var files = Directory.GetFiles(modsPath, "*.zip");
-
-        foreach (var file in files)
-        {
-            var addons = await GetAddonFromFileAsync(file).ConfigureAwait(false);
-
-            if (addons is null)
-            {
-                continue;
-            }
-
-            foreach (var addon in addons)
-            {
-                if (addon.Type is not AddonTypeEnum.Mod)
+                // Read directly linked campaigns but never recurse through a link cycle.
+                if (folder.Depth == 0 || !folder.Directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 {
-                    _logger.LogError($"File {addon.FileInfo?.FileName} of type {addon.Type} is in the Mods folder");
-
-                    continue;
+                    foreach (var child in folder.Directory.GetDirectories())
+                    {
+                        folders.Push((child, folder.Depth + 1));
+                    }
                 }
-
-                _modsCache.Add(addon);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogError(ex, "Skipping unreadable campaign directory {Path}.", folder.Directory.FullName);
             }
         }
+
+        return files;
     }
 
     /// <summary>
@@ -330,45 +286,24 @@ public sealed class InstalledAddonsProvider : IDisposable
     ///     The path to the addon file.
     /// </param>
     /// <returns>
-    ///     A task that represents the asynchronous operation.
+    ///     Whether the file supplied at least one installable addon.
     /// </returns>
-    public async Task AddAddonAsync(string pathToFile)
+    public async Task<bool> AddAddonAsync(string pathToFile)
     {
-        ArgumentNullException.ThrowIfNull(_campaignsCache);
-        ArgumentNullException.ThrowIfNull(_mapsCache);
-        ArgumentNullException.ThrowIfNull(_modsCache);
-
         var addons = await GetAddonFromFileAsync(pathToFile).ConfigureAwait(false);
 
         if (addons is null or [])
         {
-            return;
+            return false;
         }
 
         foreach (var addon in addons)
         {
-            var cache = addon.Type switch
-            {
-                AddonTypeEnum.TC => _campaignsCache,
-                AddonTypeEnum.Map => _mapsCache,
-                AddonTypeEnum.Mod => _modsCache,
-                AddonTypeEnum.Official => throw new NotSupportedException($"Official addons cannot be added to cache."),
-                _ => throw new NotSupportedException($"Unsupported addon type: {addon.Type}.")
-            };
-
-            var existing = cache.FindIndex(x => x.AddonId == addon.AddonId);
-
-            if (existing >= 0)
-            {
-                cache[existing] = addon;
-            }
-            else
-            {
-                cache.Add(addon);
-            }
-
+            StoreAddon(addon);
             AddonsChangedEvent?.Invoke(_game.GameEnum, addon.Type);
         }
+
+        return true;
     }
 
     /// <summary>
@@ -389,7 +324,10 @@ public sealed class InstalledAddonsProvider : IDisposable
         {
             if (GrpInfoProvider.TryGetAddonsFromGrpInfo(parsedAddonFile.FileInfo.PathToFile, out var addons))
             {
-                _campaignsCache.AddRange(addons);
+                lock (_campaignsCache)
+                {
+                    _campaignsCache.AddRange(addons);
+                }
             }
 
             AddonsChangedEvent?.Invoke(_game.GameEnum, AddonTypeEnum.TC);
@@ -415,26 +353,7 @@ public sealed class InstalledAddonsProvider : IDisposable
             return;
         }
 
-        var cache = addon.Type switch
-        {
-            AddonTypeEnum.TC => _campaignsCache,
-            AddonTypeEnum.Map => _mapsCache,
-            AddonTypeEnum.Mod => _modsCache,
-            AddonTypeEnum.Official => throw new NotSupportedException($"Official addons cannot be updated in cache."),
-            _ => throw new NotSupportedException($"Unsupported addon type: {addon.Type}.")
-        };
-
-        var existing = cache.FindIndex(x => x.AddonId == addon.AddonId);
-
-        if (existing >= 0)
-        {
-            cache[existing] = addon;
-        }
-        else
-        {
-            cache.Add(addon);
-        }
-
+        StoreAddon(addon);
         AddonsChangedEvent?.Invoke(_game.GameEnum, addon.Type);
     }
 
@@ -452,7 +371,7 @@ public sealed class InstalledAddonsProvider : IDisposable
         }
 
         var cache = GetCacheByAddonType(parsedAddonFile.Manifest.AddonType);
-        var addonToDelete = cache.FirstOrDefault(x => x.FileInfo is not null && x.FileInfo.Equals(parsedAddonFile.FileInfo));
+        var addonToDelete = Snapshot(cache).FirstOrDefault(x => x.FileInfo is not null && x.FileInfo.Equals(parsedAddonFile.FileInfo));
 
         if (addonToDelete is not null)
         {
@@ -503,17 +422,11 @@ public sealed class InstalledAddonsProvider : IDisposable
             File.Delete(fileInfo.PathToFile);
         }
 
-        if (addon.Type is AddonTypeEnum.TC)
+        var cache = GetCacheByAddonType(addon.Type);
+
+        lock (cache)
         {
-            _ = _campaignsCache.Remove(addon);
-        }
-        else if (addon.Type is AddonTypeEnum.Map)
-        {
-            _ = _mapsCache.Remove(addon);
-        }
-        else if (addon.Type is AddonTypeEnum.Mod)
-        {
-            _ = _modsCache.Remove(addon);
+            _ = cache.Remove(addon);
         }
 
         AddonsChangedEvent?.Invoke(_game.GameEnum, addon.Type);
@@ -552,7 +465,10 @@ public sealed class InstalledAddonsProvider : IDisposable
     /// <param name="addon">Addon identifier.</param>
     public void EnableAddon(AddonId addon)
     {
-        _addonActivator.EnableAddon(addon, _modsCache);
+        lock (_modsCache)
+        {
+            _addonActivator.EnableAddon(addon, _modsCache);
+        }
     }
 
     /// <summary>
@@ -561,7 +477,10 @@ public sealed class InstalledAddonsProvider : IDisposable
     /// <param name="addon">Addon identifier.</param>
     public void DisableAddon(AddonId addon)
     {
-        _addonActivator.DisableAddon(addon, _modsCache);
+        lock (_modsCache)
+        {
+            _addonActivator.DisableAddon(addon, _modsCache);
+        }
     }
 
     /// <summary>
@@ -578,8 +497,8 @@ public sealed class InstalledAddonsProvider : IDisposable
         return addonType switch
         {
             AddonTypeEnum.TC => GetInstalledCampaigns(),
-            AddonTypeEnum.Map => GetInstalledMaps(),
-            AddonTypeEnum.Mod => GetInstalledMods(),
+            AddonTypeEnum.Map => Snapshot(_mapsCache),
+            AddonTypeEnum.Mod => Snapshot(_modsCache),
             _ => throw new NotSupportedException($"Unsupported addon type: {addonType}.")
         };
     }
@@ -606,81 +525,90 @@ public sealed class InstalledAddonsProvider : IDisposable
     {
         var campaigns = new Dictionary<AddonId, BaseAddon>(_originalCampaignsProvider.GetOriginalCampaigns(_game));
 
-        if (!_cacheUpdateSemaphore.Wait(1))
+        var installed = Snapshot(_campaignsCache);
+        var sorted = _game.GameEnum is GameEnum.Wang
+            ? installed.OrderByDescending(static x => x.AddonId.Id.Equals(nameof(WangAddonEnum.TwinDragon), StringComparison.OrdinalIgnoreCase))
+                       .ThenByDescending(static x => x.AddonId.Id.Equals(nameof(WangAddonEnum.Wanton), StringComparison.OrdinalIgnoreCase))
+                       .ThenBy(static x => x.Title)
+            : installed.OrderBy(static x => x.Title);
+
+        foreach (var campaign in sorted)
         {
-            return [.. campaigns.Values];
+            campaigns[campaign.AddonId] = campaign;
         }
 
-        try
-        {
-            ArgumentNullException.ThrowIfNull(_campaignsCache);
+        return [.. campaigns.Values];
+    }
 
-            if (_campaignsCache.Count == 0)
+    /// <summary>Copies the last complete list without waiting for disk I/O.</summary>
+    /// <param name="cache">The installed addons of one type.</param>
+    /// <returns>A stable copy of the list.</returns>
+    private static BaseAddon[] Snapshot(List<BaseAddon> cache)
+    {
+        lock (cache)
+        {
+            return [.. cache];
+        }
+    }
+
+    /// <summary>Publishes a complete scan while preserving edits made during disk I/O.</summary>
+    /// <param name="cache">The live list.</param>
+    /// <param name="previous">The entries at the start of the scan.</param>
+    /// <param name="scanned">The newly discovered entries.</param>
+    private static void PublishScan(List<BaseAddon> cache, BaseAddon[] previous, List<BaseAddon> scanned)
+    {
+        lock (cache)
+        {
+            if (!cache.SequenceEqual(previous))
             {
-                return [.. campaigns.Values];
+                var added = cache.Except(previous).ToArray();
+                var changed = previous.Except(cache).Concat(added).Select(static x => x.AddonId).ToHashSet();
+                _ = scanned.RemoveAll(x => changed.Contains(x.AddonId));
+                scanned.AddRange(added);
             }
 
-            if (_game.GameEnum is GameEnum.Wang)
+            // Activation mutates the live objects in place, including dependencies and other versions.
+            if (cache.Any(static addon => addon is AutoloadMod))
             {
-                foreach (var customCamp in _campaignsCache
-                                          .OrderByDescending(static x => x.AddonId.Id.Equals(nameof(WangAddonEnum.TwinDragon), StringComparison.OrdinalIgnoreCase))
-                                          .ThenByDescending(static x => x.AddonId.Id.Equals(nameof(WangAddonEnum.Wanton), StringComparison.OrdinalIgnoreCase))
-                                          .ThenBy(static x => x.Title))
+                var enabled = new Dictionary<AddonId, bool>();
+
+                foreach (var mod in cache.OfType<AutoloadMod>())
                 {
-                    campaigns[customCamp.AddonId] = customCamp;
+                    enabled[mod.AddonId] = mod.IsEnabled;
                 }
+
+                foreach (var mod in scanned.OfType<AutoloadMod>())
+                {
+                    if (enabled.TryGetValue(mod.AddonId, out var isEnabled))
+                    {
+                        mod.IsEnabled = isEnabled;
+                    }
+                }
+            }
+
+            cache.Clear();
+            cache.AddRange(scanned);
+        }
+    }
+
+    /// <summary>Inserts or replaces an installed addon.</summary>
+    /// <param name="addon">The parsed addon.</param>
+    private void StoreAddon(BaseAddon addon)
+    {
+        var cache = GetCacheByAddonType(addon.Type);
+
+        lock (cache)
+        {
+            var existing = cache.FindIndex(x => x.AddonId == addon.AddonId);
+
+            if (existing >= 0)
+            {
+                cache[existing] = addon;
             }
             else
             {
-                foreach (var customCamp in _campaignsCache.OrderBy(static x => x.Title))
-                {
-                    campaigns[customCamp.AddonId] = customCamp;
-                }
+                cache.Add(addon);
             }
-
-            return [.. campaigns.Values];
-        }
-        finally
-        {
-            _cacheUpdateSemaphore.Release();
-        }
-    }
-
-    private IReadOnlyList<BaseAddon> GetInstalledMaps()
-    {
-        if (!_cacheUpdateSemaphore.Wait(1))
-        {
-            return [];
-        }
-
-        try
-        {
-            ArgumentNullException.ThrowIfNull(_mapsCache);
-
-            return [.. _mapsCache];
-        }
-        finally
-        {
-            _cacheUpdateSemaphore.Release();
-        }
-    }
-
-    private IReadOnlyList<BaseAddon> GetInstalledMods()
-    {
-        if (!_cacheUpdateSemaphore.Wait(1))
-        {
-            return [];
-        }
-
-        try
-        {
-            ArgumentNullException.ThrowIfNull(_modsCache);
-
-            return [.. _modsCache];
-        }
-        finally
-        {
-            _cacheUpdateSemaphore.Release();
         }
     }
 
@@ -798,6 +726,17 @@ public sealed class InstalledAddonsProvider : IDisposable
 
         if (extractResult.Manifests is null or [])
         {
+            if (extractResult.UnpackedTo is not null)
+            {
+                var grpInfo = Directory.EnumerateFiles(extractResult.UnpackedTo)
+                                       .FirstOrDefault(static path => Path.GetFileName(path).Equals("addons.grpinfo", StringComparison.OrdinalIgnoreCase));
+
+                if (grpInfo is not null && GrpInfoProvider.TryGetAddonsFromGrpInfo(grpInfo, out var campaigns))
+                {
+                    return campaigns;
+                }
+            }
+
             return null;
         }
 
@@ -920,21 +859,31 @@ public sealed class InstalledAddonsProvider : IDisposable
 
     private void OnMetadataInitialized(object? sender, EventArgs e)
     {
-        IEnumerable<BaseAddon> allAddons =
-        [
-            .. _campaignsCache,
-            .. _mapsCache,
-            .. _modsCache
-        ];
+        RefreshMetadata(Snapshot(_campaignsCache));
+        RefreshMetadata(Snapshot(_mapsCache));
+        RefreshMetadata(Snapshot(_modsCache));
+        AddonsChangedEvent?.Invoke(_game.GameEnum, null);
+    }
 
-        foreach (var camp in allAddons)
+    /// <summary>Checks metadata for a published snapshot without holding its list lock.</summary>
+    /// <param name="addons">Installed addons to check.</param>
+    private void RefreshMetadata(IEnumerable<BaseAddon> addons)
+    {
+        foreach (var addon in addons)
         {
-            if (camp.FileInfo is null)
+            if (addon.FileInfo is not { } file)
             {
                 continue;
             }
 
-            camp.IsMetadataUpdateAvailable = _metadataProvider.IsMetadataUpdateAvailable(camp.AddonId, camp.FileInfo.Value);
+            try
+            {
+                addon.IsMetadataUpdateAvailable = _metadataProvider.IsMetadataUpdateAvailable(addon.AddonId, file);
+            }
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+            {
+                _logger.LogError(ex, "Skipping unreadable addon metadata at {Path}.", file.PathToFile);
+            }
         }
     }
 
@@ -954,17 +903,14 @@ public sealed class InstalledAddonsProvider : IDisposable
 
             var cache = GetCacheByAddonType(e.Manifest.AddonType);
 
-            var oldVersion = cache.FirstOrDefault(x => x.AddonId == e.Manifest.AddonId);
+            var oldVersion = Snapshot(cache).FirstOrDefault(x => x.AddonId == e.Manifest.AddonId);
 
             if (oldVersion is null)
             {
                 throw new InvalidOperationException($"Metadata update target not found in cache: {e.Manifest.AddonId}");
             }
 
-            cache.Remove(oldVersion);
             AddAddon(e);
-
-            AddonsChangedEvent?.Invoke(_game.GameEnum, e.Manifest.AddonType);
         }
         catch (Exception ex)
         {

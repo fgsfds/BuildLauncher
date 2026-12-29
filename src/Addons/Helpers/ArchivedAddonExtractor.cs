@@ -143,7 +143,7 @@ public sealed class ArchivedAddonExtractor
         }
         catch (Exception ex)
         {
-            _logger.LogCritical(ex, "=== Error while unpacking archive ===");
+            _logger.LogError(ex, "Failed to read or unpack addon archive {Path}.", pathToFile);
 
             return null;
         }
